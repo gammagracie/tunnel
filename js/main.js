@@ -7,7 +7,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ride } from './segments/registry.js';
+import { ride, spurs } from './segments/registry.js';
 import { AudioEngine } from './audio.js';
 import { createEvents } from './events.js';
 import { glowSprite } from './lib/helpers.js';
@@ -73,50 +73,81 @@ scene.add(sun);
   rig.add(canopy, armL, armR);
 }
 
-// ---------- build the ride ----------
+// ---------- build the ride: the main loop, then each spur line beyond it ----------
 const defs = ride;
-const total = defs.reduce((s, d) => s + d.length, 0);
-const instances = [];
+const mainTotal = defs.reduce((s, d) => s + d.length, 0);
+const segs = [];           // routing + env list: { def, start } (no ghost)
+const instances = [];      // render list (includes the ghost)
 const ctx = { THREE, scene };
 let acc = 0;
-for (const def of defs) {
+function place(def) {
   const inst = def.build(ctx);
   inst.group.position.z = -acc;        // travel is -Z; segment local z in [0,-len]
   scene.add(inst.group);
   instances.push({ def, start: acc, built: inst });
+  segs.push({ def, start: acc });
   acc += def.length;
 }
+for (const def of defs) place(def);
 // ghost copy of the first segment appended at the end so the loop seam is seamless
 {
   const ghost = defs[0].build(ctx);
-  ghost.group.position.z = -total;
+  ghost.group.position.z = -mainTotal;
   scene.add(ghost.group);
-  instances.push({ def: defs[0], start: total, built: ghost, ghost: true });
+  instances.push({ def: defs[0], start: mainTotal, built: ghost, ghost: true });
 }
+// spur lines (arteries branching off the loop) are laid out past the ghost
+const routes = [];
+acc = mainTotal + defs[0].length + 60;
+for (const sp of spurs) {
+  const forkSeg = segs[sp.after];
+  const firstIdx = segs.length, start = acc;
+  for (const def of sp.line) place(def);
+  routes.push({
+    label: sp.label, side: sp.side,
+    fork: forkSeg.start + forkSeg.def.length,   // where on the main loop it forks
+    start, end: acc,                            // the spur's own dist window
+    rejoin: segs[sp.rejoin].start,              // where it rejoins the loop
+    firstIdx, lastIdx: segs.length - 1,
+    forkIdx: sp.after, rejoinIdx: sp.rejoin,
+  });
+  acc += 40;                                    // dead gap between lines
+}
+const WORLD = acc;
+const total = mainTotal;                        // loop length (debug/back-compat)
 
 // ---------- env blending ----------
 const C = (hex) => new THREE.Color(hex);
-const envs = defs.map((d) => ({
+const envs = segs.map(({ def: d }) => ({
   fog: C(d.env.fog), density: d.env.density,
   skyTop: C(d.env.skyTop), skyBot: C(d.env.skyBot),
   sun: d.env.sun, ambient: d.env.ambient, ambientColor: C(d.env.ambientColor),
   audio: d.audio, name: d.name,
 }));
+// which env each segment blends toward at its edges (loop seam + spur joins)
+const NSEG = segs.length, LASTMAIN = defs.length - 1;
+const PREVI = segs.map((_, i) => (i - 1 + NSEG) % NSEG);
+const NEXTI = segs.map((_, i) => (i + 1) % NSEG);
+PREVI[0] = LASTMAIN; NEXTI[LASTMAIN] = 0;
+for (const rt of routes) {
+  PREVI[rt.firstIdx] = rt.forkIdx;      // a spur fades in from its fork
+  NEXTI[rt.lastIdx] = rt.rejoinIdx;     // and fades out toward its rejoin
+}
 const BLEND = 28;
 const tmpA = { fog: new THREE.Color(), skyTop: new THREE.Color(), skyBot: new THREE.Color(), amb: new THREE.Color() };
 
 function segAt(dist) {
   let i = 0;
-  while (i < defs.length - 1 && dist >= instances[i].start + defs[i].length) i++;
+  while (i < segs.length - 1 && dist >= segs[i + 1].start) i++;
   return i;
 }
 function applyEnv(dist) {
   const i = segAt(dist);
-  const local = dist - instances[i].start;
-  const len = defs[i].length;
+  const local = dist - segs[i].start;
+  const len = segs[i].def.length;
   let j = i, f = 0; // neighbor + blend weight toward neighbor
-  if (local < BLEND) { j = (i - 1 + defs.length) % defs.length; f = 0.5 - (local / BLEND) * 0.5; }
-  else if (local > len - BLEND) { j = (i + 1) % defs.length; f = 0.5 - ((len - local) / BLEND) * 0.5; }
+  if (local < BLEND) { j = PREVI[i]; f = 0.5 - (local / BLEND) * 0.5; }
+  else if (local > len - BLEND) { j = NEXTI[i]; f = 0.5 - ((len - local) / BLEND) * 0.5; }
   const a = envs[i], b = envs[j];
   tmpA.fog.copy(a.fog).lerp(b.fog, f);
   tmpA.skyTop.copy(a.skyTop).lerp(b.skyTop, f);
@@ -144,6 +175,19 @@ let muted = false;
 
 // ---------- journey events (shooting stars, lanterns, sparkle showers) ----------
 const events = createEvents(scene);
+
+// ---------- route state (null = the main loop, else the spur being ridden) ----------
+let route = null;
+function setDist(d) {
+  dist = Math.max(0, Math.min(WORLD - 0.001, d));
+  route = routes.find((rt) => dist >= rt.start && dist < rt.end) || null;
+}
+const flashEl = document.getElementById('flash');
+function transition(d) {
+  setDist(d);
+  if (audio.started) audio.swell();
+  flashEl.classList.remove('on'); void flashEl.offsetWidth; flashEl.classList.add('on');
+}
 
 // ---------- controls ----------
 let dist = 0;
@@ -256,9 +300,11 @@ function showName(i) {
 
 // debug / dev hook: ?at=900 jumps there; window.lumen.{jump,dist,speed}
 window.lumen = {
-  jump(d) { dist = ((d % total) + total) % total; },
+  jump(d) { setDist(((d % WORLD) + WORLD) % WORLD); },
   get dist() { return dist; },
   get total() { return total; },
+  get world() { return WORLD; },
+  routes,
   speed(v) { targetSpeed = Math.max(MINS, Math.min(MAXS, v)); },
   look(y = 0, p = 0) { tYaw = y; tPitch = p; lastLook = performance.now() + 30000; },
   audio,
@@ -266,13 +312,15 @@ window.lumen = {
 };
 {
   const at = new URLSearchParams(location.search).get('at');
-  if (at !== null) dist = ((+at % total) + total) % total;
+  if (at !== null) setDist(((+at % WORLD) + WORLD) % WORLD);
 }
 
 // ---------- main loop ----------
 const clock = new THREE.Clock();
 let audioTimer = 0;
 let wasReverse = false;
+const forkHint = document.getElementById('forkhint');
+let hintShown = null;
 
 function frame() {
   requestAnimationFrame(frame);
@@ -283,13 +331,49 @@ function frame() {
     const goal = paused ? 0 : targetSpeed;
     // brake gently, but pick up briskly on resume so the button feels alive
     speed += (goal - speed) * Math.min(1, dt * (paused ? 1.5 : 3.5));
-    dist = ((dist + speed * dt) % total + total) % total;
+    const nd = dist + speed * dt;
+    if (route) {
+      if (nd >= route.end) transition(route.rejoin + (nd - route.end));
+      else if (nd < route.start) transition(route.fork - (route.start - nd));
+      else dist = nd;
+    } else {
+      // at a fork, looking toward the branch side takes the spur
+      let taken = false;
+      if (speed > 0) for (const r of routes) {
+        if (dist < r.fork && nd >= r.fork &&
+            (r.side === 'left' ? yaw < -0.35 : yaw > 0.35)) {
+          transition(r.start + (nd - r.fork));
+          taken = true; break;
+        }
+      }
+      if (!taken) dist = ((nd % mainTotal) + mainTotal) % mainTotal;
+    }
   }
 
-  // cab sway + gentle breathing height
+  // upcoming-fork hint
+  let upcoming = null;
+  if (began && !route && speed >= 0)
+    for (const r of routes) {
+      const gap = r.fork - dist;
+      if (gap > 0 && gap < 48) { upcoming = r; break; }
+    }
+  if (upcoming !== hintShown) {
+    hintShown = upcoming;
+    if (upcoming)
+      forkHint.textContent = upcoming.side === 'left'
+        ? `⇠ look left to branch off · ${upcoming.label}`
+        : `look right to branch off · ${upcoming.label} ⇢`;
+    forkHint.classList.toggle('show', !!upcoming);
+  }
+
+  // env first (it tells us the current segment, for per-segment elevation)
+  const { i, j, f } = applyEnv(dist);
+  const elev = segs[i].def.elevation ? segs[i].def.elevation(dist - segs[i].start) : 0;
+
+  // cab sway + gentle breathing height (+ segment elevation, e.g. an ascent)
   rig.position.set(
     Math.sin(t * 0.5) * 0.12,
-    Math.sin(t * 0.9) * 0.05 + Math.sin(t * 0.23) * 0.04,
+    Math.sin(t * 0.9) * 0.05 + Math.sin(t * 0.23) * 0.04 + elev,
     -dist
   );
   // held arrow keys steer the gaze
@@ -317,8 +401,7 @@ function frame() {
   sky.position.copy(rig.position);
   sun.position.set(rig.position.x - 500, 60, rig.position.z - 300);
 
-  // env + segment updates
-  const { i, j, f } = applyEnv(dist);
+  // segment updates
   if (i !== lastSeg) {
     const first = lastSeg === -1;
     lastSeg = i;
@@ -328,7 +411,7 @@ function frame() {
   if (began) events.update(t, dt, rig.position, sun.material.opacity);
   for (const it of instances) {
     const near = dist > it.start - 80 && dist < it.start + it.def.length + 80;
-    it.built.group.visible = near || it.ghost === true && dist > total - 120;
+    it.built.group.visible = near || it.ghost === true && !route && dist > mainTotal - 120;
     if (near && it.built.update) it.built.update(t, dt, dist - it.start);
   }
 

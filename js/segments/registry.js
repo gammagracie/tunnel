@@ -21,6 +21,9 @@ import jungle from './jungle.js';
 import stargate from './stargate.js';
 import gallery from './gallery.js';
 import mars from './mars.js';
+import marsvista from './marsvista.js';
+import sagrada from './sagrada.js';
+import wtc from './wtc.js';
 
 export const ride = [
   openAir({ length: 240, variant: 'coast', seed: 7 }),
@@ -35,4 +38,21 @@ export const ride = [
   openAir({ length: 150, variant: 'coast', seed: 31 }),
   gallery(),                       // length auto-sizes to the artwork list
   cathedral({ length: 240 }),
+];
+
+// ─────────────────────────────────────────────────────────────────────────
+// SPURS — arteries branching off the main loop. Approaching the end of the
+// `after` segment (index into `ride`), a hint appears; LOOK toward `side`
+// as you cross the boundary to take the branch. The spur plays its line of
+// segments, then rejoins the loop at the start of the `rejoin` segment.
+// Add a new artery: build its segment(s), add one entry here.
+// (A wayfinding map is planned — these labels will become its stations.)
+// ─────────────────────────────────────────────────────────────────────────
+export const spurs = [
+  { after: 1, rejoin: 2, side: 'right', label: 'One World Observatory',
+    line: [wtc({ length: 300 })] },                     // off the neon tunnel
+  { after: 5, rejoin: 6, side: 'right', label: 'Sagrada Família',
+    line: [sagrada({ length: 240 })] },                 // off the liquid hall
+  { after: 8, rejoin: 9, side: 'left', label: 'Red Canyon',
+    line: [marsvista({ length: 240 })] },               // off Mars Overlook
 ];
