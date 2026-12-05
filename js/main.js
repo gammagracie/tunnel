@@ -10,7 +10,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ride, spurs } from './segments/registry.js';
 import { AudioEngine } from './audio.js';
 import { createEvents } from './events.js';
-import { glowSprite } from './lib/helpers.js';
+import { glowSprite, portalRing } from './lib/helpers.js';
 
 // ---------- renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -115,6 +115,48 @@ for (const sp of spurs) {
 }
 const WORLD = acc;
 const total = mainTotal;                        // loop length (debug/back-compat)
+
+// ---------- exit signage: every fork gets a glowing highway sign + gate ----------
+function exitSignTexture(label, side) {
+  const w = 1024, h = 232;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0c1c12';
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(240,255,240,0.9)';
+  g.lineWidth = 8;
+  g.strokeRect(10, 10, w - 20, h - 20);
+  g.fillStyle = '#eafbea';
+  g.textAlign = 'center';
+  g.font = 'bold 86px Georgia';
+  const arrow = side === 'left' ? '⬅' : '➡';
+  g.fillText(side === 'left' ? `${arrow}  ${label}` : `${label}  ${arrow}`, w / 2, 112, w - 70);
+  g.font = 'italic 52px Georgia';
+  g.fillStyle = 'rgba(234,251,234,0.75)';
+  g.fillText(`look ${side} to take the exit`, w / 2, 184, w - 70);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+for (const rt of routes) {
+  const s = rt.side === 'left' ? -1 : 1;
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.2, 1.86),
+    new THREE.MeshBasicMaterial({ map: exitSignTexture(rt.label, rt.side), transparent: true })
+  );
+  sign.position.set(s * 4.6, 6.1, -(rt.fork - 26));
+  sign.rotation.y = -s * 0.22;
+  scene.add(sign);
+  const gate = portalRing(0x8aff9a, 4.4);      // green = an open branch
+  gate.position.set(s * 5.2, 2.2, -(rt.fork - 3));
+  gate.rotation.y = -s * 0.85;
+  scene.add(gate);
+  const gateGlow = glowSprite(0x8aff9a, 6, 0.4);
+  gateGlow.position.copy(gate.position);
+  scene.add(gateGlow);
+  rt.markers = [sign, gate, gateGlow];
+}
 
 // ---------- env blending ----------
 const C = (hex) => new THREE.Color(hex);
@@ -340,8 +382,10 @@ function frame() {
       // at a fork, looking toward the branch side takes the spur
       let taken = false;
       if (speed > 0) for (const r of routes) {
-        if (dist < r.fork && nd >= r.fork &&
-            (r.side === 'left' ? yaw < -0.35 : yaw > 0.35)) {
+        const looking = r.side === 'left'
+          ? yaw < -0.18 || tYaw < -0.18 || held.has('ArrowLeft')
+          : yaw > 0.18 || tYaw > 0.18 || held.has('ArrowRight');
+        if (dist < r.fork && nd >= r.fork && looking) {
           transition(r.start + (nd - r.fork));
           taken = true; break;
         }
@@ -355,8 +399,14 @@ function frame() {
   if (began && !route && speed >= 0)
     for (const r of routes) {
       const gap = r.fork - dist;
-      if (gap > 0 && gap < 48) { upcoming = r; break; }
+      if (gap > 0 && gap < 80) { upcoming = r; break; }
     }
+  // fork markers: visible on approach, sign pulsing gently
+  for (const r of routes) {
+    const near = !route && dist < r.fork && dist > r.fork - 130;
+    for (const m of r.markers) m.visible = near;
+    if (near) r.markers[0].material.opacity = 0.82 + 0.18 * Math.sin(t * 3);
+  }
   if (upcoming !== hintShown) {
     hintShown = upcoming;
     if (upcoming)
