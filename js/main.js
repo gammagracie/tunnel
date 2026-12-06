@@ -213,7 +213,7 @@ function blendedAudio(i, j, f) {
 
 // ---------- audio ----------
 const audio = new AudioEngine();
-let muted = false;
+let muted = true;              // sound starts OFF — tap ♪ to turn it on
 
 // ---------- journey events (shooting stars, lanterns, sparkle showers) ----------
 const events = createEvents(scene);
@@ -314,6 +314,8 @@ function toggleMute() {
   hud.mute.classList.toggle('off', muted);
 }
 hud.mute.addEventListener('click', toggleMute);
+hud.mute.textContent = muted ? '♪̷' : '♪';
+hud.mute.classList.toggle('off', muted);
 // buttons must not keep focus, or the spacebar re-activates them
 for (const b of document.querySelectorAll('#hud button'))
   b.addEventListener('click', () => b.blur());
@@ -325,6 +327,7 @@ function begin() {
   if (began) return;
   began = true;
   audio.start();
+  audio.setMuted(muted);
   audio.setSpeed(speed);
   overlay.classList.add('gone');
 }
@@ -347,10 +350,14 @@ window.lumen = {
   get total() { return total; },
   get world() { return WORLD; },
   routes,
-  speed(v) { targetSpeed = Math.max(MINS, Math.min(MAXS, v)); },
+  speed(v) {
+    if (Number.isFinite(+v)) targetSpeed = Math.max(MINS, Math.min(MAXS, +v));
+    return targetSpeed;
+  },
   look(y = 0, p = 0) { tYaw = y; tPitch = p; lastLook = performance.now() + 30000; },
   audio,
   renderer,
+  scene,
 };
 {
   const at = new URLSearchParams(location.search).get('at');

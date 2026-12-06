@@ -359,7 +359,7 @@ export class AudioEngine {
 
   // speed: ride units/sec (2..30)
   setSpeed(v) {
-    if (!this.started) return;
+    if (!this.started || !Number.isFinite(v)) return;
     const now = this.ctx.currentTime;
     const n = Math.min(1, Math.abs(v) / 30);   // reverse hums the same as forward
     this.humGain.gain.setTargetAtTime(0.02 + n * 0.1, now, 0.4);

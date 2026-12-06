@@ -112,21 +112,25 @@ export default function mars({ length = 250, seed = 571 } = {}) {
         const W = Math.min(24, H * ph.aspect);
         const x = side * (8.5 + (W > 12 ? 4 : 0));
 
-        const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(W + 0.44, H + 0.44, 0.2),
-          new THREE.MeshLambertMaterial({ color: 0x2c1a12, emissive: 0x140a06 })
+        // the photo as a concave panorama arc wrapping around the rail —
+        // you ride through the middle of the image, not past a flat screen
+        const HH = ph.aspect > 2.5 ? 6.5 : 6;
+        const WW = Math.min(28, HH * ph.aspect);
+        const R = Math.max(9, WW / 2.2);
+        const arc = WW / R;
+        const center = side < 0 ? -Math.PI / 2 : Math.PI / 2;  // face the arc at its side
+        const mat = new THREE.MeshBasicMaterial({ color: 0x9a6a4c, side: THREE.BackSide });
+        const pano = new THREE.Mesh(
+          new THREE.CylinderGeometry(R, R, HH, 36, 1, true, center - arc / 2, arc),
+          mat
         );
-        frame.position.set(x, 2.8, z);
-        frame.rotation.y = -side * Math.PI / 2;
-        g.add(frame);
-
-        const mat = new THREE.MeshBasicMaterial({ color: 0x9a6a4c });
-        const pane = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
-        pane.position.set(x - side * 0.12, 2.8, z);
-        pane.rotation.y = -side * Math.PI / 2;
-        g.add(pane);
+        pano.position.set(0, 3, z);
+        g.add(pano);
         loader.load(ph.src, (tex) => {
           tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.repeat.x = -1;                 // seen from inside, so un-mirror
+          tex.offset.x = 1;
           mat.map = tex;
           mat.color.set(0xffffff);
           mat.needsUpdate = true;
@@ -136,13 +140,13 @@ export default function mars({ length = 250, seed = 571 } = {}) {
           new THREE.PlaneGeometry(2.6, 0.38),
           new THREE.MeshBasicMaterial({ map: plaqueTexture(ph.title, ph.note), transparent: true })
         );
-        plaque.position.set(x - side * 0.14, 2.8 - H / 2 - 0.5, z);
+        plaque.position.set(side * 5.5, 3 - HH / 2 - 0.4, z);
         plaque.rotation.y = -side * Math.PI / 2;
         g.add(plaque);
 
-        // warm exhibition lamp above each stele
+        // warm exhibition lamp over the mouth of each panorama
         const lamp = glowSprite(0xffd9a8, 1.8, 0.8);
-        lamp.position.set(x - side * 0.4, 2.8 + H / 2 + 0.9, z);
+        lamp.position.set(side * (R - 2.5), 3 + HH / 2 + 0.9, z);
         lamps.push({ lamp, ph: r() * 6 });
         g.add(lamp);
       });

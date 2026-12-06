@@ -67,9 +67,13 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
       deck.position.y = RISE;
       const deckZ0 = -UP_END, deckZ1 = -DOWN_START;
       const deckLen = UP_END ? (DOWN_START - UP_END) : 0;
+      // glass skywalk: narrow and translucent, so the city shows below
       const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(26, deckLen + 30),
-        new THREE.MeshLambertMaterial({ color: 0x1a1d26 })
+        new THREE.PlaneGeometry(13, deckLen + 30),
+        new THREE.MeshBasicMaterial({
+          color: 0x16202e, transparent: true, opacity: 0.5,
+          side: THREE.DoubleSide, depthWrite: false,
+        })
       );
       floor.rotation.x = -Math.PI / 2;
       floor.position.set(0, -2.1, deckZ0 - deckLen / 2);
@@ -84,14 +88,14 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
             side: THREE.DoubleSide, depthWrite: false,
           })
         );
-        glass.position.set(side * 11, -0.5, deckZ0 - deckLen / 2);
+        glass.position.set(side * 6.5, -0.5, deckZ0 - deckLen / 2);
         glass.rotation.y = Math.PI / 2;
         deck.add(glass);
         const rail = new THREE.Mesh(
           new THREE.BoxGeometry(0.1, 0.1, deckLen + 20),
-          new THREE.MeshBasicMaterial({ color: 0xbfd8ff })
+          new THREE.MeshBasicMaterial({ color: 0x5a7494 })
         );
-        rail.position.set(side * 11, 1.2, deckZ0 - deckLen / 2);
+        rail.position.set(side * 6.5, 1.2, deckZ0 - deckLen / 2);
         deck.add(rail);
       }
       // overhead rail beam continuing across the roof
@@ -128,7 +132,7 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
         towers.push({ x, z, w, d, h });
       }
       g.add(new THREE.Mesh(mergeGeometries(towerGeos),
-        new THREE.MeshLambertMaterial({ color: 0x0b0e14, emissive: 0x05060a })));
+        new THREE.MeshLambertMaterial({ color: 0x232a3c, emissive: 0x0e1322 })));
 
       // window lights sampled on tower faces
       const WN = 3200;
@@ -149,8 +153,8 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
       wgeo.setAttribute('position', new THREE.BufferAttribute(wpos, 3));
       wgeo.setAttribute('color', new THREE.BufferAttribute(wcol, 3));
       const windows = new THREE.Points(wgeo, new THREE.PointsMaterial({
-        map: sharedGlow(), size: 0.9, vertexColors: true,
-        transparent: true, opacity: 0.85,
+        map: sharedGlow(), size: 3.4, vertexColors: true, sizeAttenuation: false,
+        transparent: true, opacity: 1,
         blending: THREE.AdditiveBlending, depthWrite: false,
       }));
       g.add(windows);
@@ -160,7 +164,7 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
         const ave = new THREE.Mesh(
           new THREE.PlaneGeometry(2.2, length + 260),
           new THREE.MeshBasicMaterial({
-            color: 0xff9a50, transparent: true, opacity: 0.18,
+            color: 0xff9a50, transparent: true, opacity: 0.34,
             blending: THREE.AdditiveBlending, depthWrite: false,
           })
         );

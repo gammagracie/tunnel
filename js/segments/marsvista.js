@@ -1,175 +1,171 @@
-// Red Canyon — a spur artery off Mars Overlook. Twilight on Mars: the rail
-// runs down a deep rust canyon under a dark ember sky, and NASA's iconic
-// surface photographs stand as huge glowing monoliths leaning out of the
-// rock, each with a caption plaque.
-// Images: assets/mars2/ (NASA/JPL-Caltech/UArizona, public domain).
+// Polar Mars — a spur artery off Mars Overlook, styled after HiRISE images
+// of the Martian poles: pale frost plains eaten into gold-rimmed
+// "swiss-cheese" melt shapes, soft pink dunes crested with dark sand
+// cascades that look like rows of burnt trees, and a deep pit crater.
+// A sudden burst of alien daylight in the middle of the night ride.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { glowSprite, sharedGlow, rng } from '../lib/helpers.js';
 
-const PHOTOS = [
-  { src: 'assets/mars2/PIA08812.jpg', aspect: 1176 / 942,
-    title: 'Opportunity at Victoria Crater', note: 'HiRISE orbital view · NASA/JPL-Caltech/UArizona' },
-  { src: 'assets/mars2/PIA18244.jpg', aspect: 1280 / 800,
-    title: 'The Dunes of Nili Patera', note: 'HiRISE · NASA/JPL-Caltech/UArizona' },
-  { src: 'assets/mars2/PIA08763.jpg', aspect: 2048 / 476,
-    title: 'First Glimpse into Victoria Crater', note: 'Opportunity panorama · NASA/JPL-Caltech' },
-  { src: 'assets/mars2/PIA21457.jpg', aspect: 1280 / 800,
-    title: 'A Dust Devil on Hilly Terrain', note: 'HiRISE · NASA/JPL-Caltech/UArizona' },
-  { src: 'assets/mars2/PIA04262.jpg', aspect: 1463 / 1203,
-    title: 'Ganges Chasma', note: 'Valles Marineris · NASA/JPL-Caltech/ASU' },
-  { src: 'assets/mars2/PIA06926.jpg', aspect: 1920 / 960,
-    title: 'Valles Marineris', note: 'Viking mosaic · NASA/JPL-Caltech/USGS' },
-];
-
-function plaqueTexture(title, note) {
-  const w = 512, h = 72;
+// frost sheet eaten into tan holes with layered gold rims (swiss-cheese terrain)
+function frostTexture(r) {
+  const s = 512;
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
+  c.width = c.height = s;
   const g = c.getContext('2d');
-  g.fillStyle = '#1c0d08';
-  g.fillRect(0, 0, w, h);
-  g.textAlign = 'center';
-  g.fillStyle = 'rgba(255,206,170,0.92)';
-  g.font = 'italic 26px Georgia';
-  g.fillText(title, w / 2, 32, w - 20);
-  g.font = '17px Georgia';
-  g.fillStyle = 'rgba(255,206,170,0.55)';
-  g.fillText(note, w / 2, 58, w - 20);
+  g.fillStyle = '#dfdde4';
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 26; i++) {
+    const x = r() * s, y = r() * s, rad = 14 + r() * 52;
+    // lobed blob
+    g.beginPath();
+    for (let a = 0; a <= 12; a++) {
+      const th = (a / 12) * Math.PI * 2;
+      const rr = rad * (0.7 + r() * 0.5);
+      const px = x + Math.cos(th) * rr, py = y + Math.sin(th) * rr;
+      a === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+    }
+    g.closePath();
+    g.fillStyle = '#8f7f62';
+    g.strokeStyle = '#a8862e';
+    g.lineWidth = 5;
+    g.fill(); g.stroke();
+    g.strokeStyle = '#c9a845';
+    g.lineWidth = 2;
+    g.stroke();
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
 
 export default function marsvista({ length = 240, seed = 733 } = {}) {
   return {
     id: `marsvista-${seed}`,
-    name: 'Red Canyon',
+    name: 'Polar Mars',
     length,
     env: {
-      fog: 0x2e100a, density: 0.012,
-      skyTop: 0x16080a, skyBot: 0x803622,
-      sun: 0.1, ambient: 0.4, ambientColor: 0xff8a5c,
+      fog: 0xd8b49e, density: 0.0085,
+      skyTop: 0x9a6a58, skyBot: 0xe8c4a8,
+      sun: 0.9, ambient: 0.85, ambientColor: 0xffe0cc,
     },
-    audio: { drone: 0.5, pad: 0.35, bells: 0.1, chant: 0.12, wind: 0.5, bright: 0.45, melody: 0.3 },
+    audio: { drone: 0.25, pad: 0.3, bells: 0.15, chant: 0, wind: 0.9, bright: 0.8, melody: 0.35 },
 
     build() {
       const g = new THREE.Group();
       const r = rng(seed * 31);
 
-      // canyon floor
-      const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(140, length + 160),
-        new THREE.MeshLambertMaterial({ color: 0x4a1d10 })
+      // the frost plain, swiss-cheese terrain stretching away on both sides
+      const ftex = frostTexture(r);
+      ftex.repeat.set(6, Math.round((length + 160) / 60));
+      const plain = new THREE.Mesh(
+        new THREE.PlaneGeometry(360, length + 160),
+        new THREE.MeshLambertMaterial({ map: ftex, color: 0xf2eef4 })
       );
-      floor.rotation.x = -Math.PI / 2;
-      floor.position.set(0, -16, -length / 2);
-      g.add(floor);
+      plain.rotation.x = -Math.PI / 2;
+      plain.position.set(0, -6, -length / 2);
+      g.add(plain);
 
-      // canyon walls: jagged merged slabs rising on both sides
-      const wallGeos = [];
-      for (let side = -1; side <= 1; side += 2) {
-        for (let z = 0; z < length + 60; z += 9) {
-          const h = 30 + r() * 34;
-          const w = 7 + r() * 9;
-          const slab = new THREE.BoxGeometry(w, h, 10.5);
-          slab.rotateZ(side * (0.04 + r() * 0.1));
-          slab.translate(side * (22 + r() * 9), -16 + h / 2, -z);
-          wallGeos.push(slab);
+      // soft pink dunes — squashed domes drifting over the plain
+      const duneGeos = [], crestGeos = [];
+      const dunes = [];
+      for (let i = 0; i < 46; i++) {
+        const dx = (r() - 0.5) * 2 * (16 + r() * 150);
+        if (Math.abs(dx) < 9) continue;                 // keep the rail clear
+        const dz = -(r() * (length + 80)) + 20;
+        const dw = 10 + r() * 26, dh = 2 + r() * 4.5;
+        const dome = new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+        dome.scale(dw, dh, dw * (0.6 + r() * 0.5));
+        dome.rotateY(r() * Math.PI);
+        dome.translate(dx, -6, dz);
+        duneGeos.push(dome);
+        dunes.push({ dx, dz, dw, dh });
+        // icy crest sheen on the windward shoulder
+        const cap = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 3);
+        cap.scale(dw * 0.55, dh * 0.8, dw * 0.35);
+        cap.translate(dx - dw * 0.2, -5.6, dz);
+        crestGeos.push(cap);
+      }
+      g.add(new THREE.Mesh(mergeGeometries(duneGeos),
+        new THREE.MeshLambertMaterial({ color: 0xd8a28c })));
+      g.add(new THREE.Mesh(mergeGeometries(crestGeos),
+        new THREE.MeshLambertMaterial({ color: 0xdfe2ea, transparent: true, opacity: 0.55 })));
+
+      // dark sand cascades on the crests — the "burnt tree" rows
+      const treeGeos = [];
+      for (const d of dunes) {
+        if (r() > 0.6) continue;
+        const n = 5 + Math.floor(r() * 9);
+        const baseY = -6 + d.dh * 0.82;
+        for (let i = 0; i < n; i++) {
+          const tr = new THREE.ConeGeometry(0.1 + r() * 0.1, 1 + r() * 1.6, 5);
+          tr.translate(
+            d.dx + (i - n / 2) * (0.5 + r() * 0.5) - d.dw * 0.15,
+            baseY + 0.5,
+            d.dz + (r() - 0.5) * d.dw * 0.3);
+          treeGeos.push(tr);
         }
       }
-      g.add(new THREE.Mesh(mergeGeometries(wallGeos),
-        new THREE.MeshLambertMaterial({ color: 0x61230f, emissive: 0x1c0803 })));
+      g.add(new THREE.Mesh(mergeGeometries(treeGeos),
+        new THREE.MeshLambertMaterial({ color: 0x1e120c })));
 
-      // a thin ember river of light tracing the canyon floor
-      const river = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.4, length + 40),
-        new THREE.MeshBasicMaterial({
-          color: 0xff5a22, transparent: true, opacity: 0.5,
-          blending: THREE.AdditiveBlending, depthWrite: false,
-        })
-      );
-      river.rotation.x = -Math.PI / 2;
-      river.position.set(3.5, -15.8, -length / 2);
-      g.add(river);
-
-      // the glowing NASA monoliths, leaning back out of the rock
-      const loader = new THREE.TextureLoader();
-      const lamps = [];
-      const spacing = (length - 50) / PHOTOS.length;
-      PHOTOS.forEach((ph, i) => {
-        const side = i % 2 === 0 ? 1 : -1;        // Red Canyon branches LEFT, vary hang
-        const z = -(30 + i * spacing);
-        const H = ph.aspect > 2.5 ? Math.min(4.8, 26 / ph.aspect) : 6.2;
-        const W = Math.min(26, H * ph.aspect);
-        const x = side * (9.5 + (W > 14 ? 3.5 : 0));
-
-        const holder = new THREE.Group();
-        holder.position.set(x, 1.5, z);
-        holder.rotation.y = -side * Math.PI / 2;
-        holder.rotation.x = -0.1;                 // leaning back slightly
-
-        const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(W + 0.5, H + 0.5, 0.3),
-          new THREE.MeshLambertMaterial({ color: 0x200c06, emissive: 0x0e0502 })
+      // the pit crater — a dark well with a gold dust rim, off to the right
+      {
+        const px = 42, pz = -length * 0.55, pr = 16;
+        const rim = new THREE.Mesh(
+          new THREE.TorusGeometry(pr, 2.6, 10, 36),
+          new THREE.MeshLambertMaterial({ color: 0xb08a3a })
         );
-        holder.add(frame);
-
-        const mat = new THREE.MeshBasicMaterial({ color: 0x7a4030 });
-        const pane = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
-        pane.position.z = 0.17;
-        holder.add(pane);
-        loader.load(ph.src, (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
-          mat.map = tex;
-          mat.color.set(0xffffff);
-          mat.needsUpdate = true;
-        });
-
-        const plaque = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.8, 0.4),
-          new THREE.MeshBasicMaterial({ map: plaqueTexture(ph.title, ph.note), transparent: true })
+        rim.rotation.x = -Math.PI / 2;
+        rim.position.set(px, -5.9, pz);
+        g.add(rim);
+        const hole = new THREE.Mesh(
+          new THREE.CircleGeometry(pr - 1, 32),
+          new THREE.MeshBasicMaterial({ color: 0x120a08 })
         );
-        plaque.position.set(0, -H / 2 - 0.55, 0.2);
-        holder.add(plaque);
-
-        const lamp = glowSprite(0xff9a60, 2.2, 0.75);
-        lamp.position.set(0, H / 2 + 1.0, 0.6);
-        lamps.push({ lamp, ph: r() * 6 });
-        holder.add(lamp);
-        g.add(holder);
-      });
-
-      // drifting embers rising off the canyon floor
-      const EN = 260;
-      const epos = new Float32Array(EN * 3);
-      const espd = new Float32Array(EN);
-      for (let i = 0; i < EN; i++) {
-        epos[i * 3] = (r() - 0.5) * 50;
-        epos[i * 3 + 1] = -15 + r() * 22;
-        epos[i * 3 + 2] = -r() * length;
-        espd[i] = 0.5 + r() * 1.4;
+        hole.rotation.x = -Math.PI / 2;
+        hole.position.set(px, -5.8, pz);
+        g.add(hole);
+        // a glint of ice at the bottom of the pit
+        const glint = glowSprite(0xcfe4f4, 4, 0.5);
+        glint.position.set(px + 3, -5.2, pz - 2);
+        g.add(glint);
       }
-      const egeo = new THREE.BufferGeometry();
-      egeo.setAttribute('position', new THREE.BufferAttribute(epos, 3));
-      const embers = new THREE.Points(egeo, new THREE.PointsMaterial({
-        map: sharedGlow(), color: 0xff7a3a, size: 0.34,
-        transparent: true, opacity: 0.6,
+
+      // a pale sun low in the haze
+      const sun = glowSprite(0xffeedd, 14, 0.85);
+      sun.position.set(-120, 34, -length - 140);
+      g.add(sun);
+
+      // wind-borne frost dust
+      const DN = 220;
+      const dpos = new Float32Array(DN * 3);
+      const dspd = new Float32Array(DN);
+      for (let i = 0; i < DN; i++) {
+        dpos[i * 3] = (r() - 0.5) * 120;
+        dpos[i * 3 + 1] = -5 + r() * 16;
+        dpos[i * 3 + 2] = -r() * length;
+        dspd[i] = 1 + r() * 3;
+      }
+      const dgeo = new THREE.BufferGeometry();
+      dgeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
+      const dust = new THREE.Points(dgeo, new THREE.PointsMaterial({
+        map: sharedGlow(), color: 0xfff0e0, size: 0.3,
+        transparent: true, opacity: 0.4,
         blending: THREE.AdditiveBlending, depthWrite: false,
       }));
-      g.add(embers);
+      g.add(dust);
 
       return {
         group: g,
         update(t, dt) {
-          for (const l of lamps)
-            l.lamp.material.opacity = 0.65 + 0.14 * Math.sin(t * 1.2 + l.ph);
-          const a = egeo.attributes.position.array;
-          for (let i = 0; i < EN; i++) {
-            a[i * 3 + 1] += espd[i] * dt;
-            if (a[i * 3 + 1] > 8) a[i * 3 + 1] = -15;
+          const a = dgeo.attributes.position.array;
+          for (let i = 0; i < DN; i++) {
+            a[i * 3] += dspd[i] * dt;                 // frost dust rides the wind
+            if (a[i * 3] > 60) a[i * 3] = -60;
           }
-          egeo.attributes.position.needsUpdate = true;
+          dgeo.attributes.position.needsUpdate = true;
         },
       };
     },
