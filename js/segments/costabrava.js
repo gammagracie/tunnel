@@ -4,7 +4,7 @@
 // under Sant Pere de Rodes and into the hill at Portbou, by the French border.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowSprite, railBeam, rockPortal, rockGeometry, openSea, terrain, fbm, smoothstep, rng } from '../lib/helpers.js';
+import { glowSprite, railBeam, rockPortal, rockGeometry, openSea, terrain, fbm, smoothstep, scatter, rng } from '../lib/helpers.js';
 import { sculpt, gable, lathe, flock } from '../lib/kit.js';
 
 const SEA = -15;
@@ -241,8 +241,8 @@ export default function costabrava({ length = 780, seed = 63 } = {}) {
       village(-712, -766, 240, 66, 3);
 
       // ---- umbrella pines, cypresses and garden colour
-      const crown = mergeGeometries([[0, 0, 0, 2.6], [1.9, -0.25, 0.7, 1.7], [-1.7, -0.2, -0.9, 1.8], [0.4, -0.3, -1.9, 1.6], [-0.7, -0.25, 1.8, 1.6]].map(([x, y, z, q], i) => rockGeometry(q, i + 4, 3, 0.6).scale(1, 0.42, 1).translate(x, y + 6, z)));
-      const bole = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, -1.5, 0], [0.35, 1.6, 0.1], [0.1, 3.8, 0.2], [0, 5.9, 0]].map((p) => new THREE.Vector3(...p))), 12, 0.24, 8);
+      const crownAt = (detail) => mergeGeometries([[0, 0, 0, 2.6], [1.9, -0.25, 0.7, 1.7], [-1.7, -0.2, -0.9, 1.8], [0.4, -0.3, -1.9, 1.6], [-0.7, -0.25, 1.8, 1.6]].map(([x, y, z, q], i) => rockGeometry(q, i + 4, detail, 0.6).scale(1, 0.42, 1).translate(x, y + 6, z)));
+      const boleAt = (n, sides) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[0, -1.5, 0], [0.35, 1.6, 0.1], [0.1, 3.8, 0.2], [0, 5.9, 0]].map((p) => new THREE.Vector3(...p))), n, 0.24, sides);
       const spots = [];
       for (let i = 0; i < 9000 && spots.length < 900; i++) {
         const z = 40 - r() * (length + 120), [line, cliff] = coastAt(z), x = line - 4 - Math.pow(r(), 1.6) * 200;
@@ -252,17 +252,17 @@ export default function costabrava({ length = 780, seed = 63 } = {}) {
         if (Math.hypot(x + 44, z + 66) < 15 || (z < -350 && z > -408 && x > -92)) continue;
         spots.push([x, heightAt(x, z) - 0.2, z, 0.65 + r() * 0.75]);
       }
-      const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ color: 0xffffff }), spots.length);
-      const boles = new THREE.InstancedMesh(bole, new THREE.MeshLambertMaterial({ color: 0x6a4630 }), spots.length);
-      spots.forEach(([x, y, z, q], i) => {
+      const pines = spots.map(([x, y, z, q]) => {
         dummy.position.set(x, y, z); dummy.rotation.set((r() - 0.5) * 0.16, r() * 6, (r() - 0.5) * 0.16); dummy.scale.set(q, q * (0.8 + r() * 0.4), q); dummy.updateMatrix();
-        crowns.setMatrixAt(i, dummy.matrix); boles.setMatrixAt(i, dummy.matrix);
-        crowns.setColorAt(i, tint.setHSL(0.24 + r() * 0.07, 0.45, 0.14 + r() * 0.09));
+        return { matrix: dummy.matrix.clone(), color: new THREE.Color().setHSL(0.24 + r() * 0.07, 0.45, 0.14 + r() * 0.09) };
       });
-      const bloom = new THREE.InstancedMesh(rockGeometry(0.27, 3, 2, 0.6), new THREE.MeshLambertMaterial({ color: 0xffffff }), blooms.length);
-      blooms.forEach(([x, y, z, c], i) => { dummy.position.set(x, y, z); dummy.rotation.set(0, r() * 6, 0); dummy.scale.setScalar(0.7 + r() * 1.1); dummy.updateMatrix(); bloom.setMatrixAt(i, dummy.matrix); bloom.setColorAt(i, tint.set(c)); });
-      crowns.frustumCulled = boles.frustumCulled = bloom.frustumCulled = false;
-      g.add(crowns, boles, bloom);
+      const petals = blooms.map(([x, y, z, c]) => { dummy.position.set(x, y, z); dummy.rotation.set(0, r() * 6, 0); dummy.scale.setScalar(0.7 + r() * 1.1); dummy.updateMatrix(); return { matrix: dummy.matrix.clone(), color: new THREE.Color(c) }; });
+      const leafy = new THREE.MeshLambertMaterial({ color: 0xffffff });
+      g.add(
+        scatter({ levels: [[0, crownAt(3)], [75, crownAt(2)], [130, crownAt(1)], [260, crownAt(0)]], material: leafy, items: pines }),
+        scatter({ levels: [[0, boleAt(12, 8)], [90, boleAt(4, 4)]], material: new THREE.MeshLambertMaterial({ color: 0x6a4630 }), items: pines.map(({ matrix }) => ({ matrix })) }),
+        scatter({ levels: [[0, rockGeometry(0.27, 3, 2, 0.6)], [40, rockGeometry(0.27, 3, 0, 0.6)]], material: leafy, items: petals, cell: 25 }),
+      );
       const cyp = lathe([[0.1, 0], [0.8, 0.8], [0.95, 2.4], [0.7, 5], [0.25, 7.4], [0.01, 8.4]], 18);
       for (let k = 0; k < 14; k++) { const z = -44 - k * 4, x = coastAt(z)[0] - 16 - (k % 2) * 14; if (Math.hypot(x + 44, z + 66) > 13) s.add(cyp, 0x24401e, x, heightAt(x, z) - 0.3, z); }
 

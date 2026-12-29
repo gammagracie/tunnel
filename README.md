@@ -16,15 +16,25 @@ The gaze drifts back to center a couple of seconds after you let go.
 
 ## Branches and the map
 
-`spurs` in `js/segments/registry.js` lists the branches off the main loop. A
-glowing sign and green gate mark each one; look toward that side as you cross
-to take it. Riding out of either end returns you to the loop.
+`spurs` in `js/segments/registry.js` lists the branches off the main loop. Each
+is a numbered exit (`js/exits.js`): a sign, a green side track with chevrons, and a
+round gate showing the sky beyond. A card counts down to it from 110 units out. Look
+toward that side as you cross, or press "Take it". Riding out of either end returns you to the loop.
 
 Long branches can name the places you pass: `places: [{ at: 105, name: 'Westminster' }]`,
 with `at` measured from the start of the segment.
 
 The map (`js/map.js`) draws itself from the ride and spur lists, so new worlds
-and branches show up on it automatically. Tap any stop to travel there.
+and branches show up on it automatically. Tap any stop to travel there. The same
+panel lists every branch in order.
+
+## Phones
+
+`js/lib/quality.js` picks a lighter build on touch screens (`LITE`): fewer pixels,
+coarser landscapes, half-size reflections and glow, and the 1024px photos in
+`assets/small/` (add a copy there for every new photo). Try it on a computer with
+`?lite=1`. Use `pick(full, lite)` in a segment to tune for it, and `scatter()` in
+`js/lib/helpers.js` for anything repeated hundreds of times: far copies get simpler.
 
 ## Light
 

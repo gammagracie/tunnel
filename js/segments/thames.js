@@ -4,7 +4,7 @@
 // of Tower Bridge and out toward Canary Wharf. Left is north, right is south.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowSprite, sharedGlow, railBeam, rippleMirror, rockGeometry, fbm, rng } from '../lib/helpers.js';
+import { glowSprite, sharedGlow, railBeam, rippleMirror, rockGeometry, fbm, scatter, rng } from '../lib/helpers.js';
 import { sculpt, gable, lathe, city, flock } from '../lib/kit.js';
 
 const WATER = -11, BANK = -5.6, HALF = 38;      // river level, street level, half-width
@@ -53,21 +53,20 @@ export default function thames({ length = 700, seed = 41 } = {}) {
           spark(x, BANK + 4.6, z);
         }
       }
-      const treeGeo = mergeGeometries([[0, 5, 0, 2.3], [1.3, 4.1, 0.6, 1.6], [-1.2, 4.3, -0.5, 1.7], [0.2, 6.5, 0.3, 1.5]].map(([x, y, z, q], i) => rockGeometry(q, i + 2, 3, 0.45).translate(x, y, z)));
+      const treeAt = (detail) => mergeGeometries([[0, 5, 0, 2.3], [1.3, 4.1, 0.6, 1.6], [-1.2, 4.3, -0.5, 1.7], [0.2, 6.5, 0.3, 1.5]].map(([x, y, z, q], i) => rockGeometry(q, i + 2, detail, 0.45).translate(x, y, z)));
       const spots = [];
       for (let z = 80; z > -length - 40; z -= 6.5) for (const b of [-1, 1]) {
         const clear = b < 0 ? (z < -138 && z > -226) || (z < -480 && z > -524) || Math.abs(z + 540) < 10 : (z < -238 && z > -290) || Math.abs(z + 362) < 26 || Math.abs(z + 540) < 10 || Math.abs(z + 62) < 30;
         if (!clear && r() < 0.85) spots.push([b * (HALF + 5 + r() * 1.5), z + r() * 2, 0.75 + r() * 0.5]);
       }
       const dummy = new THREE.Object3D(), tint = new THREE.Color();
-      const trees = new THREE.InstancedMesh(treeGeo, new THREE.MeshLambertMaterial({ color: 0xffffff }), spots.length);
-      spots.forEach(([x, z, q], i) => {
+      const trees = spots.map(([x, z, q]) => {
         dummy.position.set(x, BANK, z); dummy.rotation.y = r() * 6; dummy.scale.setScalar(q); dummy.updateMatrix();
-        trees.setMatrixAt(i, dummy.matrix); trees.setColorAt(i, tint.setHSL(0.2 + r() * 0.1, 0.35, 0.12 + r() * 0.08));
+        const color = new THREE.Color().setHSL(0.2 + r() * 0.1, 0.35, 0.12 + r() * 0.08);
         s.drum(0x3a3028, x, BANK, z, 0.24 * q, 0.16 * q, 4 * q, 8);
+        return { matrix: dummy.matrix.clone(), color };
       });
-      trees.frustumCulled = false;
-      g.add(trees);
+      g.add(scatter({ levels: [[0, treeAt(3)], [80, treeAt(2)], [150, treeAt(1)]], material: new THREE.MeshLambertMaterial({ color: 0xffffff }), items: trees, cell: 40 }));
 
       // ---- the city behind: terraces near the water, height further back
       const old = city(r, { wall: '#a08c74', glass: '#2a2c34', lit: 0.42, cool: 0.08 });

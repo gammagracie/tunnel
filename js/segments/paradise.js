@@ -4,8 +4,9 @@
 // colossal coral face whose mouth is the way out, into a sky of toy planets.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowSprite, normalTexture, planetTexture, railBeam, rippleMirror, fbm, rng, smoothstep } from '../lib/helpers.js';
+import { glowSprite, normalTexture, planetTexture, railBeam, rippleMirror, fbm, rng, scatter, smoothstep } from '../lib/helpers.js';
 import { sculpt, lathe } from '../lib/kit.js';
+import { pick } from '../lib/quality.js';
 
 const ARCH_END = 92, FACE = 236, WATER = -2.1;
 
@@ -83,7 +84,7 @@ function sheet(nu, nv, at, uvAt) {
 
 // The face: rings from the lips (which frame the track) out to the hairline.
 function faceGeometry() {
-  const A = 260, K = 130, pos = [], col = [], idx = [], c = new THREE.Color();
+  const A = pick(260, 170), K = pick(130, 85), pos = [], col = [], idx = [], c = new THREE.Color();
   const skin = new THREE.Color(0xf0705c), blush = new THREE.Color(0xe04a62), lip = new THREE.Color(0xc4122a), shade = new THREE.Color(0x8a2c58);
   const bump = (x, y, cx, cy, sx, sy) => Math.exp(-(((x - cx) / sx) ** 2) - ((y - cy) / sy) ** 2);
   for (let k = 0; k <= K; k++) for (let a = 0; a < A; a++) {
@@ -174,7 +175,7 @@ export default function paradise({ length = 320, seed = 177 } = {}) {
       }));
       g.add(new THREE.Mesh(mergeGeometries(hedges), new THREE.MeshLambertMaterial({ color: 0x0e2a14, side: THREE.DoubleSide })));
 
-      const leaf = sheet(2, 6, (u, v) => {
+      const leafAt = (n) => sheet(2, n, (u, v) => {
         const w = Math.pow(Math.sin(Math.PI * Math.min(1, v * 0.93 + 0.05)), 0.8) * 0.36, x = (u - 0.5) * 2 * w;
         return [x, v * 1.6, v * v * 0.55 + Math.abs(x) * 0.45];
       });
@@ -243,13 +244,12 @@ export default function paradise({ length = 320, seed = 177 } = {}) {
       g.add(bowls.mesh({ specular: 0xaaaaaa, shininess: 90 }), wood.mesh());
       g.add(new THREE.Mesh(mergeGeometries(mounds), new THREE.MeshLambertMaterial({ color: 0x0f3016 })));
 
-      const foliage = new THREE.InstancedMesh(leaf, new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x335533, shininess: 30, side: THREE.DoubleSide }), spots.length);
-      spots.forEach(([x, y, z, size, hue, light], i) => {
+      const leaves = spots.map(([x, y, z, size, hue, light]) => {
         dummy.position.set(x, y, z);
         dummy.rotation.set(r() * 2.6 - 0.8, r() * 6.28, (r() - 0.5) * 1.6);
         dummy.scale.setScalar(size);
-        dummy.updateMatrix(); foliage.setMatrixAt(i, dummy.matrix);
-        foliage.setColorAt(i, tint.setHSL(0.31 + hue, 0.5, light));
+        dummy.updateMatrix();
+        return { matrix: dummy.matrix.clone(), color: new THREE.Color().setHSL(0.31 + hue, 0.5, light) };
       });
       const petal = sheet(4, 4, (u, v) => {
         const w = Math.sin(Math.PI * Math.min(1, v * 0.8 + 0.12)) * 0.3, x = (u - 0.5) * 2 * w;
@@ -267,8 +267,10 @@ export default function paradise({ length = 320, seed = 177 } = {}) {
           flowers.setMatrixAt(i + k, m); flowers.setColorAt(i + k, tint);
         }
       }
-      foliage.frustumCulled = flowers.frustumCulled = false;
-      g.add(foliage, flowers);
+      g.add(flowers, scatter({
+        levels: [[0, leafAt(6)], [32, leafAt(3)], [70, leafAt(2)]], items: leaves, cell: 20,
+        material: new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x335533, shininess: 30, side: THREE.DoubleSide }),
+      }));
 
       // ---- the congregation
       const robe = lathe([[1.5, 0], [1.42, 0.5], [1.15, 1.7], [0.95, 2.8], [0.86, 3.6], [0.72, 4.1], [0.3, 4.4]], 72);

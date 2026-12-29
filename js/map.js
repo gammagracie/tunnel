@@ -2,7 +2,7 @@
 // a live "you are here" light. Built from the ride's own segment and route
 // lists, so new worlds and spurs appear here automatically.
 const NS = 'http://www.w3.org/2000/svg';
-const ROW = 52, TOP = 34, X = 165, REACH = 42, W = 400;
+const ROW = 52, TOP = 34, X = 188, REACH = 42, W = 436;
 
 const node = (tag, attrs, parent) => {
   const n = document.createElementNS(NS, tag);
@@ -43,7 +43,7 @@ export function createMap({ root, stops, routes, onTravel }) {
 
   function stop(cls, x, y, label, tx, anchor, target) {
     const g = node('g', { class: `stop ${cls}`, role: 'button', tabindex: 0, 'aria-label': `Go to ${label}` }, svg);
-    const left = anchor === 'end' ? tx - 112 : x - 14;
+    const left = anchor === 'end' ? tx - 130 : x - 14;
     const right = anchor === 'end' ? x + 14 : W;
     node('rect', { x: left, y: y - 18, width: right - left, height: 36, fill: 'transparent' }, g);
     node('circle', { cx: x, cy: y, r: 6 }, g);
@@ -66,7 +66,23 @@ export function createMap({ root, stops, routes, onTravel }) {
       class: 'branch',
       d: `M${X} ${y - 10} C${X + s * 26} ${y - 10} ${ex} ${y - 10} ${ex} ${y} C${ex} ${y + 10} ${X + s * 26} ${y + 10} ${X} ${y + 10}`,
     }, svg);
-    return stop('spur', ex, y, r.label, ex + s * 12, s < 0 ? 'end' : 'start', r.start + 2);
+    return stop('spur', ex, y, `${r.exit}  ${r.label}`, ex + s * 12, s < 0 ? 'end' : 'start', r.start + 2);
+  });
+
+  // the same branches as a plain list, in the order you meet them
+  const list = root.querySelector('.exitlist');
+  const stopName = (i) => {                // two worlds can share a name
+    const same = stops.filter((s) => s.name === stops[i].name);
+    return same.length > 1 ? `${stops[i].name} (${same.indexOf(stops[i]) ? 'second' : 'first'} time)` : stops[i].name;
+  };
+  const rowEls = routes.map((r) => {
+    const b = list.appendChild(document.createElement('li')).appendChild(document.createElement('button'));
+    const n = b.appendChild(document.createElement('div')), text = b.appendChild(document.createElement('div'));
+    n.className = 'n'; n.textContent = r.exit;
+    text.appendChild(document.createElement('b')).textContent = r.label;
+    text.appendChild(document.createElement('span')).textContent = `on the ${r.side}, at the end of ${stopName(r.forkIdx)}`;
+    b.addEventListener('click', () => { api.close(); onTravel(r.start + 2); });
+    return b;
   });
 
   const here = node('g', { class: 'here' }, svg);
@@ -89,6 +105,7 @@ export function createMap({ root, stops, routes, onTravel }) {
       const p = mapPosition(dist, stops, routes);
       here.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
       const ri = routes.findIndex((r) => dist >= r.start && dist < r.end);
+      rowEls.forEach((b, k) => b.classList.toggle('current', k === ri));
       let si = 0;
       while (si < stops.length - 1 && dist >= stops[si + 1].start) si++;
       const now = ri >= 0 ? routeEls[ri] : stopEls[si];

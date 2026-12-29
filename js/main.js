@@ -11,11 +11,13 @@ import { ride, spurs } from './segments/registry.js';
 import { AudioEngine } from './audio.js';
 import { createEvents } from './events.js';
 import { createMap } from './map.js';
-import { glowSprite, portalRing, sharedGlow, photoQueue } from './lib/helpers.js';
+import { createExit } from './exits.js';
+import { glowSprite, sharedGlow, photoQueue } from './lib/helpers.js';
+import { LITE, pick } from './lib/quality.js';
 
 // ---------- renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, pick(2, 1.5)));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -38,6 +40,10 @@ composer.setPixelRatio(renderer.getPixelRatio());
 composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.6, 0.62);
+if (LITE) {                               // the glow is soft anyway: work it out at half size
+  const size = bloom.setSize.bind(bloom);
+  bloom.setSize = (w, h) => size(Math.round(w / 2), Math.round(h / 2));
+}
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -160,7 +166,14 @@ function place(def) {
   segs.push({ def, start: acc });
   acc += def.length;
 }
-for (const def of defs) place(def);
+// one world at a time, so the page stays responsive and shows its progress
+const loadNote = document.getElementById('loadnote');
+const worldCount = defs.length + spurs.reduce((s, sp) => s + sp.line.length, 0);
+const breathe = () => {
+  loadNote.textContent = `laying the track · ${Math.round((segs.length / worldCount) * 100)}%`;
+  return new Promise((r) => setTimeout(r));
+};
+for (const def of defs) { await breathe(); place(def); }
 // ghost copy of the first segment appended at the end so the loop seam is seamless
 {
   const ghost = buildDef(defs[0]);
@@ -171,13 +184,13 @@ for (const def of defs) place(def);
 // spur lines (arteries branching off the loop) are laid out past the ghost
 const routes = [];
 acc = mainTotal + defs[0].length + 60;
-for (const sp of spurs) {
+for (const [n, sp] of spurs.entries()) {
   const forkSeg = segs[sp.after];
   const firstIdx = segs.length, start = acc;
   const firstInst = instances.length;
-  for (const def of sp.line) place(def);
+  for (const def of sp.line) { await breathe(); place(def); }
   const rt = {
-    label: sp.label, side: sp.side,
+    exit: n + 1, label: sp.label, side: sp.side,
     fork: forkSeg.start + forkSeg.def.length,   // where on the main loop it forks
     start, end: acc,                            // the spur's own dist window
     rejoin: segs[sp.rejoin].start,              // where it rejoins the loop
@@ -191,46 +204,11 @@ for (const sp of spurs) {
 const WORLD = acc;
 const total = mainTotal;                        // loop length (debug/back-compat)
 
-// ---------- exit signage: every fork gets a glowing highway sign + gate ----------
-function exitSignTexture(label, side) {
-  const w = 1024, h = 232;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const g = c.getContext('2d');
-  g.fillStyle = '#0c1c12';
-  g.fillRect(0, 0, w, h);
-  g.strokeStyle = 'rgba(240,255,240,0.9)';
-  g.lineWidth = 8;
-  g.strokeRect(10, 10, w - 20, h - 20);
-  g.fillStyle = '#eafbea';
-  g.textAlign = 'center';
-  g.font = 'bold 86px Georgia';
-  const arrow = side === 'left' ? '⬅' : '➡';
-  g.fillText(side === 'left' ? `${arrow}  ${label}` : `${label}  ${arrow}`, w / 2, 112, w - 70);
-  g.font = 'italic 52px Georgia';
-  g.fillStyle = 'rgba(234,251,234,0.75)';
-  g.fillText(`look ${side} to take the exit`, w / 2, 184, w - 70);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
+// ---------- exits: each fork gets a sign, a lit side track and an open gate ----------
 for (const rt of routes) {
-  const s = rt.side === 'left' ? -1 : 1;
-  const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.2, 1.86),
-    new THREE.MeshBasicMaterial({ map: exitSignTexture(rt.label, rt.side), transparent: true })
-  );
-  sign.position.set(s * 4.6, 6.1, -(rt.fork - 26));
-  sign.rotation.y = -s * 0.22;
-  scene.add(sign);
-  const gate = portalRing(0x8aff9a, 4.4);      // green = an open branch
-  gate.position.set(s * 5.2, 2.2, -(rt.fork - 3));
-  gate.rotation.y = -s * 0.85;
-  scene.add(gate);
-  const gateGlow = glowSprite(0x8aff9a, 6, 0.4);
-  gateGlow.position.copy(gate.position);
-  scene.add(gateGlow);
-  rt.markers = [sign, gate, gateGlow];
+  const env = segs[rt.firstIdx].def.env;
+  rt.marker = createExit(rt, env.skyTop, env.skyBot);
+  scene.add(rt.marker.group);
 }
 
 // ---------- env blending ----------
@@ -310,8 +288,13 @@ function setDist(d) {
   route = routes.find((rt) => dist >= rt.start && dist < rt.end) || null;
 }
 const flashEl = document.getElementById('flash');
+let exitChoice = null;         // the exit picked with the button on the exit card
 function transition(d) {
+  const from = route;
   setDist(d);
+  exitChoice = null;
+  if (route && route !== from) arrival = `Exit ${route.exit} · branch begins`;
+  else if (from && !route) arrival = 'back on the main loop';
   if (audio.started) audio.swell();
   flashEl.classList.remove('on'); void flashEl.offsetWidth; flashEl.classList.add('on');
 }
@@ -355,7 +338,8 @@ addEventListener('keyup', (e) => {
 addEventListener('blur', () => held.clear());
 const el = renderer.domElement;
 el.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
-addEventListener('pointerup', () => { dragging = false; lastLook = performance.now(); });
+for (const end of ['pointerup', 'pointercancel'])
+  addEventListener(end, () => { dragging = false; lastLook = performance.now(); });
 addEventListener('pointermove', (e) => {
   if (!dragging) return;
   tYaw += (e.clientX - lx) * 0.004;        // free spin — no yaw limit
@@ -429,11 +413,12 @@ const map = createMap({
 });
 document.getElementById('mapbtn').addEventListener('click', map.toggle);
 
-// segment name toast
-let lastSeg = -1, lastPlace = null;
-function showName(i) { toast(envs[i].name); }
-function toast(text) {
+// segment name toast, with a second line when you join or leave a branch
+let lastSeg = -1, lastPlace = null, arrival = '';
+function showName(i) { toast(envs[i].name, arrival); arrival = ''; }
+function toast(text, note = '') {
   hud.name.textContent = text;
+  if (note) hud.name.appendChild(document.createElement('small')).textContent = note;
   hud.name.classList.remove('show');
   void hud.name.offsetWidth;
   hud.name.classList.add('show');
@@ -465,8 +450,37 @@ const clock = new THREE.Clock();
 let audioTimer = 0;
 let wasReverse = false;
 let lean = 0;
-const forkHint = document.getElementById('forkhint');
-let hintShown = null;
+// exit card: names the next branch, counts down to it, and can take it for you
+const card = {
+  el: document.getElementById('exitcard'), num: document.getElementById('exitnum'),
+  name: document.getElementById('exitname'), how: document.getElementById('exithow'),
+  bar: document.getElementById('exitbar'), take: document.getElementById('exittake'),
+};
+let cardFor = null, cardTaking = null;
+const warmQueue = [];
+const WARN = 110;               // how far ahead a branch is announced
+card.take.addEventListener('click', () => {
+  exitChoice = exitChoice === cardFor ? null : cardFor;
+  card.take.blur();
+});
+function updateCard(r, taking) {
+  if (r !== cardFor) {
+    cardFor = r; cardTaking = null;
+    card.el.classList.toggle('show', !!r);
+    if (r) {
+      card.el.classList.toggle('right', r.side === 'right');
+      card.num.textContent = r.side === 'left' ? `← Exit ${r.exit}` : `Exit ${r.exit} →`;
+      card.name.textContent = r.label;
+    }
+  }
+  if (!r) return;
+  card.bar.style.transform = `scaleX(${Math.max(0, (r.fork - dist) / WARN).toFixed(3)})`;
+  if (taking === cardTaking) return;
+  cardTaking = taking;
+  card.el.classList.toggle('taking', taking);
+  card.how.textContent = taking ? 'taking this branch' : `look ${r.side}, or tap`;
+  card.take.textContent = exitChoice === r ? 'Stay on' : 'Take it';
+}
 
 // if the device can't keep up, render fewer pixels rather than stutter
 let slowTime = 0;
@@ -479,6 +493,14 @@ function watchFrameRate(dt) {
     renderer.setPixelRatio(Math.max(0.8, pr * 0.75));
     composer.setPixelRatio(renderer.getPixelRatio());
   }
+}
+
+// looking toward the branch, or having tapped "Take it", takes the exit
+function takes(r) {
+  if (exitChoice === r) return true;
+  return r.side === 'left'
+    ? yaw < -0.18 || tYaw < -0.18 || held.has('ArrowLeft')
+    : yaw > 0.18 || tYaw > 0.18 || held.has('ArrowRight');
 }
 
 function frame() {
@@ -502,10 +524,7 @@ function frame() {
       // at a fork, looking toward the branch side takes the spur
       let taken = false;
       if (speed > 0) for (const r of routes) {
-        const looking = r.side === 'left'
-          ? yaw < -0.18 || tYaw < -0.18 || held.has('ArrowLeft')
-          : yaw > 0.18 || tYaw > 0.18 || held.has('ArrowRight');
-        if (dist < r.fork && nd >= r.fork && looking) {
+        if (dist < r.fork && nd >= r.fork && takes(r)) {
           transition(r.start + (nd - r.fork));
           taken = true; break;
         }
@@ -514,26 +533,21 @@ function frame() {
     }
   }
 
-  // upcoming-fork hint
+  // announce the next exit, and light its side track on approach
   let upcoming = null;
   if (began && !route && speed >= 0)
-    for (const r of routes) {
-      const gap = r.fork - dist;
-      if (gap > 0 && gap < 80) { upcoming = r; break; }
-    }
-  // fork markers: visible on approach, sign pulsing gently
-  for (const r of routes) {
-    const near = !route && dist < r.fork && dist > r.fork - 130;
-    for (const m of r.markers) m.visible = near;
-    if (near) r.markers[0].material.opacity = 0.82 + 0.18 * Math.sin(t * 3);
+    upcoming = routes.find((r) => r.fork > dist && r.fork - dist < WARN) ?? null;
+  if (exitChoice !== upcoming) exitChoice = null;
+  if (LITE && upcoming && !upcoming.warmed) {     // get its pictures ready on the way there
+    upcoming.warmed = true;
+    for (const it of instances) if (it.route === upcoming) warmQueue.push(...texturesOf(it));
   }
-  if (upcoming !== hintShown) {
-    hintShown = upcoming;
-    if (upcoming)
-      forkHint.textContent = upcoming.side === 'left'
-        ? `⇠ look left to branch off · ${upcoming.label}`
-        : `look right to branch off · ${upcoming.label} ⇢`;
-    forkHint.classList.toggle('show', !!upcoming);
+  if (warmQueue.length) renderer.initTexture(warmQueue.shift());
+  updateCard(upcoming, !!upcoming && takes(upcoming));
+  for (const r of routes) {
+    const near = !route && dist < r.fork && dist > r.fork - 150;
+    r.marker.group.visible = near;
+    if (near) r.marker.update(t, r === upcoming && takes(r));
   }
 
   // env first (it tells us the current segment, for per-segment elevation)
@@ -595,7 +609,9 @@ function frame() {
   for (const it of instances) {
     // a line only ever shows its own worlds, never its neighbour's
     const near = (it.route ?? null) === route && dist > it.start - 80 && dist < it.start + it.def.length + 80;
-    it.built.group.visible = near || it.ghost === true && !route && dist > mainTotal - 120;
+    const seen = near || it.ghost === true && !route && dist > mainTotal - 120;
+    // hidden worlds cost nothing: their object tree is not walked either
+    it.built.group.visible = it.built.group.matrixWorldAutoUpdate = seen;
     if (near && it.built.update) it.built.update(t, dt, dist - it.start);
   }
 
@@ -625,12 +641,24 @@ function frame() {
   composer.render();
 }
 // compile every shader and upload every texture before boarding, so no world
-// hitches the first time it comes into view
+// hitches the first time it comes into view (phones save the memory instead,
+// and upload each branch when it is first ridden)
+scene.matrixAutoUpdate = false;
+function texturesOf(it) {
+  const all = new Set();
+  it.built.group.traverse((o) => {
+    for (const m of [].concat(o.material || []))
+      for (const k of ['map', 'normalMap']) if (m[k]?.image) all.add(m[k]);
+  });
+  return all;
+}
 renderer.compile(scene, camera);
-scene.traverse((o) => {
-  for (const m of [].concat(o.material || []))
-    for (const k of ['map', 'normalMap']) if (m[k]?.image) renderer.initTexture(m[k]);
-});
+for (const it of instances) {
+  if (LITE && it.route) continue;
+  for (const tex of texturesOf(it)) renderer.initTexture(tex);
+}
+loadNote.textContent = 'tap to board';
+document.getElementById('overlay').classList.add('ready');
 frame();
 
 addEventListener('resize', () => {

@@ -2,6 +2,7 @@
 // per part, into one mesh (one draw call), plus lit building facades.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { pick } from './quality.js';
 
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
 const P = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), C = new THREE.Color();
@@ -48,7 +49,7 @@ export function gable(w, h, d) {
 }
 
 export const lathe = (pts, seg = 40) =>
-  new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([a, b]) => new THREE.Vector2(a, b))).getPoints(pts.length * 5), seg);
+  new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([a, b]) => new THREE.Vector2(a, b))).getPoints(pts.length * pick(4, 3)), Math.max(8, Math.round(seg * pick(1, 0.7))));
 
 // Buildings sharing one facade: stone by day, windows lit from within.
 export function city(r, { wall = '#8d8378', glass = '#20262e', lit = 0.4, cool = 0.25, color = 0xffffff, glow = 0.9 } = {}) {

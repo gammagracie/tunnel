@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { LITE, pick } from './quality.js';
 
 let _glowTex = null;
 
@@ -38,7 +39,8 @@ export function glowSprite(color = 0xffffff, scale = 4, opacity = 1) {
 export const photoQueue = [];
 const photoLoader = new THREE.TextureLoader();
 export function loadPhoto(src, apply) {
-  photoLoader.load(src, async (tex) => {
+  // phones load the 1024px copies in assets/small
+  photoLoader.load(LITE ? src.replace('assets/', 'assets/small/') : src, async (tex) => {
     tex.colorSpace = THREE.SRGBColorSpace;
     try { await tex.image.decode(); } catch { /* the upload will decode it instead */ }
     photoQueue.push({ tex, apply });
@@ -153,6 +155,7 @@ export function tunnelShell({ length, radius = 6, color = 0x04050a, style = 'pan
 // Sculpted ground. height(x, z) and paint(x, z, h, outColor) take local coords;
 // vertices bunch toward the rail, where the eye is.
 export function terrain({ width, near, far, nx = 90, nz = 120, height, paint }) {
+  if (LITE) { nx = Math.round(nx * 0.7); nz = Math.round(nz * 0.7); }
   const pos = [], col = [], idx = [], c = new THREE.Color();
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
@@ -180,7 +183,7 @@ export function terrain({ width, near, far, nx = 90, nz = 120, height, paint }) 
 // A cliff face with the track passing through it. face +1: seen on approach
 // (place at a segment's end); -1: seen looking back (place at its start).
 export function rockPortal({ color, moss = null, face = 1, inner = 5.95, outer = 120, seed = 1 }) {
-  const A = 168, K = 56, pos = [], col = [], uv = [], idx = [];
+  const A = pick(168, 112), K = pick(56, 36), pos = [], col = [], uv = [], idx = [];
   const base = new THREE.Color(color), c = new THREE.Color(), green = new THREE.Color(moss ?? color);
   for (let k = 0; k <= K; k++)
     for (let a = 0; a <= A; a++) {
@@ -280,7 +283,7 @@ const GLSL_NOISE = `
 // water turquoise over shallows and lays moving foam along the shore.
 export function openSea({ x0, x1, near, far, level, fog, fogDensity, groundAt, sunSide = 'left',
   deep = 0x08213a, shallow = 0x2fa8a0, sky = 0xcc8468, sun = 1 }) {
-  const NX = 90, NZ = Math.min(220, Math.ceil((near - far) / 4)), pos = [], dep = [], idx = [];
+  const NX = pick(90, 64), NZ = Math.min(pick(220, 150), Math.ceil((near - far) / 4)), pos = [], dep = [], idx = [];
   const anchor = Math.max(x0, Math.min(x1, 0)), span = [x0 - anchor, x1 - anchor];
   const xs = [];
   for (let i = 0; i <= NX; i++) {               // finer toward the rail
@@ -329,7 +332,7 @@ export function openSea({ x0, x1, near, far, level, fog, fogDensity, groundAt, s
 // True mirror broken up by ripples: rivers and pools. Set .material.uniforms.t.
 export function rippleMirror({ width, length, tint = 0x0a1a28, fog, fogDensity, ripple = 1, strength = 0.9 }) {
   const m = new Reflector(new THREE.PlaneGeometry(width, length), {
-    clipBias: 0.003, textureWidth: 1024, textureHeight: 1024, multisample: 0,
+    clipBias: 0.003, textureWidth: pick(1024, 512), textureHeight: pick(1024, 512), multisample: 0,
     shader: {
       name: 'RippleMirror',
       uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null },
@@ -354,7 +357,45 @@ export function rippleMirror({ width, length, tint = 0x0a1a28, fog, fogDensity, 
   u.color.value = new THREE.Color(tint);
   u.fc.value = fog.color; u.fd.value = fogDensity; u.amp.value = ripple; u.strength.value = strength;
   m.rotation.x = -Math.PI / 2;
+  if (LITE) {                    // the ripples hide a reflection that is one frame old
+    const draw = m.onBeforeRender;
+    let n = 0;
+    m.onBeforeRender = (...a) => { if (n++ % 2 === 0) draw(...a); };
+  }
   return m;
+}
+
+// Many copies of one thing (trees, leaves), cheap at any distance: they are split
+// into cells along the track, so cells behind you are skipped and far cells use
+// simpler shapes. levels: [[fromDistance, geometry], ...] nearest first;
+// items: [{ matrix: Matrix4, color?: Color }].
+export function scatter({ levels, material, items, cell = 50 }) {
+  const group = new THREE.Group(), cells = new Map(), p = new THREE.Vector3();
+  for (const it of items) {
+    p.setFromMatrixPosition(it.matrix);
+    const k = `${Math.floor(p.x / (cell * 2))},${Math.floor(p.z / cell)}`;
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k).push(it);
+  }
+  for (const list of cells.values()) {
+    const mid = new THREE.Vector3(), lod = new THREE.LOD(), m = new THREE.Matrix4();
+    for (const it of list) mid.add(p.setFromMatrixPosition(it.matrix));
+    lod.position.copy(mid.divideScalar(list.length));
+    let first = null;
+    for (const [from, geo] of levels) {
+      const mesh = new THREE.InstancedMesh(geo, material, list.length);
+      if (first) { mesh.instanceMatrix = first.instanceMatrix; mesh.instanceColor = first.instanceColor; }
+      else list.forEach((it, i) => {
+        m.copy(it.matrix); m.elements[12] -= mid.x; m.elements[13] -= mid.y; m.elements[14] -= mid.z;
+        mesh.setMatrixAt(i, m);
+        if (it.color) mesh.setColorAt(i, it.color);
+      });
+      first ??= mesh;
+      lod.addLevel(mesh, from * pick(1, 0.6), 0.08);
+    }
+    group.add(lod);
+  }
+  return group;
 }
 
 // Banded planet surface that wraps cleanly around a sphere.
