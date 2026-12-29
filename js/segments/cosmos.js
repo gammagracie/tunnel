@@ -3,7 +3,7 @@
 // hang overhead, lit by a single headlamp glow far down the line.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { tunnelShell, portalRing, glowSprite, rng } from '../lib/helpers.js';
+import { tunnelShell, portalRing, glowSprite, fbm, rng } from '../lib/helpers.js';
 
 // Painted nebula projection: colored cloud blobs + pixel-block "data" specks.
 function nebulaTexture(seedR, palette) {
@@ -35,6 +35,35 @@ function nebulaTexture(seedR, palette) {
   return t;
 }
 
+// patch of the inside of the vault: floor line up and over toward the crown
+function wrapGeometry(W, R, side) {
+  const geo = new THREE.PlaneGeometry(1, 1, 24, 24), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const phi = -0.35 + (p.getY(i) + 0.5) * 1.75, z = p.getX(i) * W;
+    p.setXYZ(i, side * Math.cos(phi) * R, Math.sin(phi) * R, side * z);
+  }
+  // feather the edges so the projection dissolves into the wall
+  const c = new Float32Array(p.count * 3), uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++)
+    c.fill(Math.min(1, 5 * Math.min(uv.getX(i), 1 - uv.getX(i)), 5 * Math.min(uv.getY(i), 1 - uv.getY(i))), i * 3, i * 3 + 3);
+  geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return geo;
+}
+
+function planetTexture(a, b, seed) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d'), img = g.createImageData(256, 128);
+  const A = new THREE.Color(a), B = new THREE.Color(b), m = new THREE.Color();
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) {
+    const n = fbm(x / 32 + seed * 9, y / 16, 4, 8), band = 0.5 + 0.5 * Math.sin(y * 0.22 + n * 7);
+    m.copy(A).lerp(B, band * 0.8).convertLinearToSRGB();
+    img.data.set([m.r * 255, m.g * 255, m.b * 255, 255], (y * 256 + x) * 4);
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
 export default function cosmos({ length = 230, seed = 83 } = {}) {
   return {
     id: `cosmos-${seed}`,
@@ -50,7 +79,7 @@ export default function cosmos({ length = 230, seed = 83 } = {}) {
     build() {
       const g = new THREE.Group();
       const r = rng(seed * 733);
-      g.add(tunnelShell({ length, radius: 9, color: 0x020206 }));
+      g.add(tunnelShell({ length, radius: 9.4, color: 0x14142c, light: 0.12 }));
 
       const mouthA = portalRing(0x8899ff, 5.4); mouthA.position.z = -2; g.add(mouthA);
       const mouthB = portalRing(0x8899ff, 5.4); mouthB.position.z = -(length - 2); g.add(mouthB);
@@ -65,21 +94,38 @@ export default function cosmos({ length = 230, seed = 83 } = {}) {
         const palette = idx % 3 === 2 ? fire : cool;
         const tex = nebulaTexture(r, palette);
         for (const side of [-1, 1]) {
-          if (r() < 0.25) continue;               // leave dark gaps
-          const wPlane = 14 + r() * 6;
+          if (r() < 0.12) continue;               // leave dark gaps
+          const wPlane = 20 + r() * 5;
           const m = new THREE.Mesh(
-            new THREE.PlaneGeometry(wPlane, 5.6),
+            wrapGeometry(wPlane, 8.6, side),
             new THREE.MeshBasicMaterial({
               map: tex, transparent: true, opacity: 0.85,
               blending: THREE.AdditiveBlending, depthWrite: false,
+              vertexColors: true, side: THREE.DoubleSide,
             })
           );
-          m.position.set(side * (6.2 + r() * 1.2), 2.4, -z - r() * 6);
-          m.rotation.y = side * (-Math.PI / 2 + (r() - 0.5) * 0.3);
+          m.position.z = -z - r() * 4;
           screens.push({ m, tex, ph: r() * 6, drift: 0.004 + r() * 0.01 });
           g.add(m);
         }
       }
+
+      // planets turning in the dark, lit by the cab as it passes
+      const planets = [];
+      [[0xd08a5a, 0x6a3420], [0x6a9ad8, 0x1c3566], [0xc8a8e8, 0x54307a], [0xe8c888, 0x8a5a2a]].forEach(([a, b], i) => {
+        const rad = 1.2 + r() * 0.9;
+        const p = new THREE.Mesh(new THREE.SphereGeometry(rad, 40, 28),
+          new THREE.MeshPhongMaterial({ map: planetTexture(a, b, i), shininess: 8, specular: 0x222222, emissive: b, emissiveIntensity: 0.25 }));
+        p.position.set((i % 2 ? 1 : -1) * 5.1, 2 + r() * 2, -(34 + i * (length - 60) / 4));
+        p.rotation.z = 0.3;
+        if (i % 2 === 0) {
+          const ring = new THREE.Mesh(new THREE.RingGeometry(rad * 1.35, rad * 2, 64),
+            new THREE.MeshBasicMaterial({ color: a, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+          ring.rotation.x = 1.25;
+          p.add(ring);
+        }
+        planets.push(p); g.add(p);
+      });
 
       // overhead pipes & conduit silhouettes (barely-lit machinery)
       const pipeGeos = [];
@@ -130,6 +176,7 @@ export default function cosmos({ length = 230, seed = 83 } = {}) {
       return {
         group: g,
         update(t, dt) {
+          for (const p of planets) p.rotation.y = t * 0.12;
           for (const s of screens) {
             s.tex.offset.x += s.drift * dt;
             s.m.material.opacity = 0.6 + 0.3 * Math.sin(t * 0.35 + s.ph);

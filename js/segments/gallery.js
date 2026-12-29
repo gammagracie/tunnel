@@ -3,7 +3,7 @@
 // in artworks.js (drop files into assets/art/ and name them there).
 // Images load async; until then (or on failure) a painted placeholder hangs.
 import * as THREE from 'three';
-import { tunnelShell, tunnelRibs, portalRing, glowSprite, rng } from '../lib/helpers.js';
+import { tunnelShell, tunnelRibs, portalRing, glowSprite, rng, loadPhoto } from '../lib/helpers.js';
 import { artworks } from './artworks.js';
 
 // Soft abstract placeholder painting (unique per seed).
@@ -93,13 +93,11 @@ export default function gallery({ length = 0, seed = 203 } = {}) {
     build() {
       const g = new THREE.Group();
       const r = rng(seed * 419);
-      g.add(tunnelShell({ length: len, radius: 8, color: 0x070609 }));
+      g.add(tunnelShell({ length: len, radius: 8, color: 0x3a2c4a, style: 'stone', light: 0.17 }));
       g.add(tunnelRibs({ length: len, radius: 8, step: 13, color: 0x191326 }));
 
       const mA = portalRing(0xd8c190, 5.4); mA.position.z = -2; g.add(mA);
       const mB = portalRing(0xd8c190, 5.4); mB.position.z = -(len - 2); g.add(mB);
-
-      const loader = new THREE.TextureLoader();
       const lamps = [];
       artworks.forEach((art, i) => {
         const side = i % 2 === 0 ? -1 : 1;
@@ -124,8 +122,7 @@ export default function gallery({ length = 0, seed = 203 } = {}) {
           map: placeholderTexture(r), side: THREE.DoubleSide,
         });
         g.add(new THREE.Mesh(curvedPanelGeometry(W, H, 7.1, side, z), mat));
-        if (art.src) loader.load(art.src, (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
+        if (art.src) loadPhoto(art.src, (tex) => {
           mat.map = tex;
           mat.needsUpdate = true;
         });

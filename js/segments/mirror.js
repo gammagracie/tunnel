@@ -28,8 +28,8 @@ export default function mirror({ length = 200, seed = 23 } = {}) {
       // true mirror floor
       const refl = new Reflector(new THREE.PlaneGeometry(11, length), {
         clipBias: 0.003,
-        textureWidth: 512,
-        textureHeight: 512,
+        textureWidth: 1024,
+        textureHeight: 1024,
         color: 0x668899,
       });
       refl.rotation.x = -Math.PI / 2;
@@ -61,6 +61,21 @@ export default function mirror({ length = 200, seed = 23 } = {}) {
       const accM = neonBars(acc, 0xbcA0ff, 0.75);
       g.add(accM);
 
+      // faceted crystals turning slowly over the mirror
+      const crystals = [];
+      const cgeo = new THREE.OctahedronGeometry(1, 0);
+      for (let i = 0; i < 26; i++) {
+        const m = new THREE.Mesh(cgeo, new THREE.MeshPhongMaterial({
+          color: [0x9fe8ff, 0xbca0ff, 0xffffff][i % 3], emissive: 0x12323e,
+          specular: 0xffffff, shininess: 90, flatShading: true,
+        }));
+        const s = 0.18 + r() * 0.42;
+        m.scale.set(s, s * (1.6 + r()), s);
+        m.position.set((i % 2 ? 1 : -1) * (1.7 + r() * 2.2), 0.5 + r() * 3.6, -8 - (i / 26) * (length - 18));
+        crystals.push({ m, y: m.position.y, ph: r() * 6, v: 0.2 + r() * 0.5 });
+        g.add(m);
+      }
+
       // floating orbs just above the mirror, mirrored below
       const orbs = [];
       for (let i = 0; i < 14; i++) {
@@ -75,6 +90,10 @@ export default function mirror({ length = 200, seed = 23 } = {}) {
         update(t) {
           cols.material.opacity = 0.72 + 0.22 * Math.sin(t * 0.55);
           accM.material.opacity = 0.45 + 0.3 * Math.sin(t * 0.8 + 1.3);
+          for (const c of crystals) {
+            c.m.rotation.y = t * c.v + c.ph;
+            c.m.position.y = c.y + Math.sin(t * 0.5 + c.ph) * 0.25;
+          }
           for (const o of orbs) {
             o.s.position.y = o.y + Math.sin(t * 0.45 + o.ph) * 0.5;
             o.s.material.opacity = 0.35 + 0.25 * Math.sin(t * 1.2 + o.ph * 2);

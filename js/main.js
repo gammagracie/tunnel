@@ -10,7 +10,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ride, spurs } from './segments/registry.js';
 import { AudioEngine } from './audio.js';
 import { createEvents } from './events.js';
-import { glowSprite, portalRing } from './lib/helpers.js';
+import { createMap } from './map.js';
+import { glowSprite, portalRing, sharedGlow, photoQueue } from './lib/helpers.js';
 
 // ---------- renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -29,20 +30,35 @@ rig.add(camera);
 scene.add(rig);
 camera.position.y = 2.3;
 
-const composer = new EffectComposer(renderer);
+// multisampled target: thin rails and truss work shimmer without it
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, {
+  type: THREE.HalfFloatType, samples: 4,
+}));
+composer.setPixelRatio(renderer.getPixelRatio());
+composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.75, 0.65, 0.5);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.6, 0.62);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 // lights
 const hemi = new THREE.HemisphereLight(0xfff0dd, 0x33414f, 0.9);
 scene.add(hemi);
+const SUN_DIR = new THREE.Vector3(-0.75, 0.42, -0.35).normalize();
+const key = new THREE.DirectionalLight(0xffe2bd, 0);   // follows each world's `sun`
+key.position.copy(SUN_DIR);
+scene.add(key);
+// lamp on the cab: rakes light across walls as they pass
+const lamp = new THREE.PointLight(0xffffff, 0, 70, 1.25);
+lamp.position.set(0, 3.2, -5);
+rig.add(lamp);
 
 // ---------- sky dome + sun (engine-owned, blended per segment) ----------
 const skyUniforms = {
   topColor: { value: new THREE.Color(0x3c6fb8) },
   botColor: { value: new THREE.Color(0xffcf96) },
+  sunDir: { value: new THREE.Vector3(-500, 60, -300).normalize() },
+  sunAmt: { value: 1 }, clouds: { value: 1 }, stars: { value: 0 }, time: { value: 0 },
 };
 const sky = new THREE.Mesh(
   new THREE.SphereGeometry(900, 24, 16),
@@ -51,14 +67,42 @@ const sky = new THREE.Mesh(
     side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: `varying vec3 vP; void main(){ vP = position;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 topColor; uniform vec3 botColor; varying vec3 vP;
-      void main(){ float h = clamp(normalize(vP).y * 1.6 + 0.35, 0.0, 1.0);
-        gl_FragColor = vec4(mix(botColor, topColor, pow(h, 0.8)), 1.0); }`,
+    fragmentShader: `uniform vec3 topColor, botColor, sunDir; uniform float sunAmt, clouds, stars, time;
+      varying vec3 vP;
+      float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+      float fbm(vec2 p){ float s=0.0, a=0.5; for(int i=0;i<5;i++){ s+=a*vn(p); p=p*2.03+7.1; a*=0.5; } return s; }
+      void main(){ vec3 d = normalize(vP);
+        float h = clamp(d.y * 1.6 + 0.35, 0.0, 1.0);
+        vec3 col = mix(botColor, topColor, pow(h, 0.8));
+        float s = max(dot(d, sunDir), 0.0);
+        col += vec3(1.0,0.62,0.3) * (0.10*pow(s,8.0) + 0.22*pow(s,90.0)) * sunAmt;
+        if (d.y > 0.01) {
+          vec2 q = d.xz / (d.y + 0.12);
+          if (clouds > 0.01) {
+            vec2 p = q * 0.9 + time * 0.006;
+            float n = fbm(p + 0.6 * fbm(p * 1.7));
+            float lit = fbm(p + sunDir.xz * 0.22);
+            float m = smoothstep(0.46, 0.8, n) * smoothstep(0.02, 0.22, d.y) * clouds;
+            vec3 cc = mix(botColor * 0.72, vec3(0.92,0.76,0.66), clamp(0.45 + (n - lit) * 3.0, 0.0, 1.0));
+            col = mix(col, cc, m * 0.75);
+          }
+          if (stars > 0.01) {
+            vec2 g = q * 46.0, c = floor(g);
+            float k = hash(c);
+            float tw = 0.7 + 0.3 * sin(time * (1.0 + 3.0*k) + k * 40.0);
+            float r = length(fract(g) - 0.5);
+            col += vec3(0.8,0.88,1.0) * step(0.965, k) * smoothstep(0.32, 0.0, r) * tw * stars * smoothstep(0.03,0.3,d.y);
+          }
+        }
+        col += (hash(gl_FragCoord.xy) - 0.5) / 160.0;   // dither: no banding in the gradients
+        gl_FragColor = vec4(col, 1.0); }`,
   })
 );
 sky.renderOrder = -10;
 scene.add(sky);
-const sun = glowSprite(0xffe9c0, 160, 1);
+const sun = glowSprite(0xffc480, 95, 1);
 sun.position.set(-500, 60, -500);
 scene.add(sun);
 
@@ -80,8 +124,16 @@ const segs = [];           // routing + env list: { def, start } (no ghost)
 const instances = [];      // render list (includes the ghost)
 const ctx = { THREE, scene };
 let acc = 0;
-function place(def) {
+function buildDef(def) {
   const inst = def.build(ctx);
+  // particles without a sprite render as hard squares; give them the soft glow
+  inst.group.traverse((o) => {
+    if (o.isPoints && !o.material.map) { o.material.map = sharedGlow(); o.material.size *= 2.2; }
+  });
+  return inst;
+}
+function place(def) {
+  const inst = buildDef(def);
   inst.group.position.z = -acc;        // travel is -Z; segment local z in [0,-len]
   scene.add(inst.group);
   instances.push({ def, start: acc, built: inst });
@@ -91,7 +143,7 @@ function place(def) {
 for (const def of defs) place(def);
 // ghost copy of the first segment appended at the end so the loop seam is seamless
 {
-  const ghost = defs[0].build(ctx);
+  const ghost = buildDef(defs[0]);
   ghost.group.position.z = -mainTotal;
   scene.add(ghost.group);
   instances.push({ def: defs[0], start: mainTotal, built: ghost, ghost: true });
@@ -164,6 +216,7 @@ const envs = segs.map(({ def: d }) => ({
   fog: C(d.env.fog), density: d.env.density,
   skyTop: C(d.env.skyTop), skyBot: C(d.env.skyBot),
   sun: d.env.sun, ambient: d.env.ambient, ambientColor: C(d.env.ambientColor),
+  clouds: d.env.clouds ?? 0, stars: d.env.stars ?? 0, lamp: d.env.lamp ?? 1,
   audio: d.audio, name: d.name,
 }));
 // which env each segment blends toward at its edges (loop seam + spur joins)
@@ -176,6 +229,7 @@ for (const rt of routes) {
   NEXTI[rt.lastIdx] = rt.rejoinIdx;     // and fades out toward its rejoin
 }
 const BLEND = 28;
+const WHITE = new THREE.Color(0xffffff);
 const tmpA = { fog: new THREE.Color(), skyTop: new THREE.Color(), skyBot: new THREE.Color(), amb: new THREE.Color() };
 
 function segAt(dist) {
@@ -200,8 +254,16 @@ function applyEnv(dist) {
   skyUniforms.topColor.value.copy(tmpA.skyTop);
   skyUniforms.botColor.value.copy(tmpA.skyBot);
   hemi.color.copy(tmpA.amb);
-  hemi.intensity = a.ambient + (b.ambient - a.ambient) * f;
-  sun.material.opacity = a.sun + (b.sun - a.sun) * f;
+  const mix = (k) => a[k] + (b[k] - a[k]) * f;
+  const sunny = mix('sun');
+  hemi.intensity = mix('ambient');
+  sun.material.opacity = sunny * 0.55;
+  key.intensity = sunny * 2.6;
+  lamp.color.copy(tmpA.amb).lerp(WHITE, 0.35);
+  lamp.intensity = mix('lamp') * 22;
+  skyUniforms.sunAmt.value = sunny;
+  skyUniforms.clouds.value = mix('clouds');
+  skyUniforms.stars.value = mix('stars');
   return { i, j, f };
 }
 function blendedAudio(i, j, f) {
@@ -235,6 +297,7 @@ function transition(d) {
 let dist = 0;
 let speed = 9, targetSpeed = 9;
 let paused = false;
+const MAXDOWN = 1.1;           // how far down the gaze can tip (radians)
 const MINS = -10, MAXS = 28;   // negative = ride in reverse
 let yaw = 0, pitch = 0, tYaw = 0, tPitch = 0;
 let dragging = false, lx = 0, ly = 0, lastLook = 0;
@@ -248,7 +311,9 @@ addEventListener('keydown', (e) => {
   if (e.key.startsWith('Arrow')) { held.add(e.key); e.preventDefault(); }
   if (e.key === '+' || e.key === '=') targetSpeed = Math.min(MAXS, targetSpeed + 2);
   if (e.key === '-' || e.key === '_') targetSpeed = Math.max(MINS, targetSpeed - 2);
-  if (e.key === 'm') toggleMute();
+  if (e.key === 'm' || e.key === 'M') toggleMute();
+  if (e.key === 'n' || e.key === 'N') map.toggle();
+  if (e.key === 'Escape') map.close();
   if (e.key === ' ') {
     e.preventDefault();
     // a previously clicked HUD button must not swallow the spacebar
@@ -272,7 +337,7 @@ addEventListener('pointermove', (e) => {
   if (!dragging) return;
   tYaw += (e.clientX - lx) * 0.004;        // free spin — no yaw limit
   tPitch += (e.clientY - ly) * 0.003;
-  tPitch = Math.max(-0.9, Math.min(0.45, tPitch));
+  tPitch = Math.max(-0.9, Math.min(MAXDOWN, tPitch));
   lx = e.clientX; ly = e.clientY;
   lastLook = performance.now();
 });
@@ -309,6 +374,7 @@ pauseBtn.addEventListener('click', togglePause);
 
 function toggleMute() {
   muted = !muted;
+  if (!muted) audio.start();     // no audio exists until the rider asks for it
   audio.setMuted(muted);
   hud.mute.textContent = muted ? '♪̷' : '♪';
   hud.mute.classList.toggle('off', muted);
@@ -320,19 +386,25 @@ hud.mute.classList.toggle('off', muted);
 for (const b of document.querySelectorAll('#hud button'))
   b.addEventListener('click', () => b.blur());
 
-// start overlay — first tap starts audio (required by browsers) and the ride
+// start overlay — first tap starts the ride (silently; ♪ or M turns sound on)
 const overlay = document.getElementById('overlay');
 let began = false;
 function begin() {
   if (began) return;
   began = true;
-  audio.start();
-  audio.setMuted(muted);
-  audio.setSpeed(speed);
   overlay.classList.add('gone');
 }
 overlay.addEventListener('pointerdown', begin);
 addEventListener('keydown', begin, { once: true });
+
+// wayfinding map
+const map = createMap({
+  root: document.getElementById('map'),
+  stops: defs.map((d, i) => ({ name: d.name, start: segs[i].start, length: d.length })),
+  routes,
+  onTravel: transition,
+});
+document.getElementById('mapbtn').addEventListener('click', map.toggle);
 
 // segment name toast
 let lastSeg = -1;
@@ -368,13 +440,30 @@ window.lumen = {
 const clock = new THREE.Clock();
 let audioTimer = 0;
 let wasReverse = false;
+let lean = 0;
 const forkHint = document.getElementById('forkhint');
 let hintShown = null;
+
+// if the device can't keep up, render fewer pixels rather than stutter
+let slowTime = 0;
+function watchFrameRate(dt) {
+  if (!began || document.hidden || dt >= 0.1) return;
+  slowTime = Math.max(0, slowTime + (dt > 0.026 ? dt : -dt));
+  const pr = renderer.getPixelRatio();
+  if (slowTime > 2.5 && pr > 0.8) {
+    slowTime = 0;
+    renderer.setPixelRatio(Math.max(0.8, pr * 0.75));
+    composer.setPixelRatio(renderer.getPixelRatio());
+  }
+}
 
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.1);
   const t = clock.elapsedTime;
+  watchFrameRate(dt);
+  const photo = photoQueue.shift();
+  if (photo) { photo.apply(photo.tex); renderer.initTexture(photo.tex); }
 
   if (began) {
     const goal = paused ? 0 : targetSpeed;
@@ -440,7 +529,7 @@ function frame() {
     if (held.has('ArrowRight')) tYaw += rate;
     if (held.has('ArrowUp')) tPitch -= rate;
     if (held.has('ArrowDown')) tPitch += rate;
-    tPitch = Math.max(-0.9, Math.min(0.45, tPitch));
+    tPitch = Math.max(-0.9, Math.min(MAXDOWN, tPitch));
     lastLook = performance.now();
   }
   // auto-recenter look a few seconds after the last drag
@@ -453,7 +542,12 @@ function frame() {
   }
   yaw += (tYaw - yaw) * Math.min(1, dt * 6);
   pitch += (tPitch - pitch) * Math.min(1, dt * 6);
-  camera.rotation.set(-pitch, -yaw, Math.sin(t * 0.5) * 0.006, 'YXZ');
+  // the cab leans into a turn of the head, and the view opens up with speed
+  lean += (Math.max(-1, Math.min(1, tYaw - yaw)) * -0.05 - lean) * Math.min(1, dt * 4);
+  camera.rotation.set(-pitch, -yaw, Math.sin(t * 0.5) * 0.006 + lean, 'YXZ');
+  const fov = 70 + 12 * Math.pow(Math.min(1, Math.abs(speed) / MAXS), 1.5);
+  if (Math.abs(fov - camera.fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  skyUniforms.time.value = t;
 
   sky.position.copy(rig.position);
   sun.position.set(rig.position.x - 500, 60, rig.position.z - 300);
@@ -465,7 +559,7 @@ function frame() {
     showName(i);
     if (!first && began) audio.swell();   // soft riser crossing each threshold
   }
-  if (began) events.update(t, dt, rig.position, sun.material.opacity);
+  if (began) events.update(t, dt, rig.position, key.intensity / 2.6);
   for (const it of instances) {
     const near = dist > it.start - 80 && dist < it.start + it.def.length + 80;
     it.built.group.visible = near || it.ghost === true && !route && dist > mainTotal - 120;
@@ -490,11 +584,20 @@ function frame() {
     hud.name.classList.add('show');
   }
 
+  map.update(dist);
+
   // HUD speed bar
   hud.speedFill.style.width = `${((speed - MINS) / (MAXS - MINS)) * 100}%`;
 
   composer.render();
 }
+// compile every shader and upload every texture before boarding, so no world
+// hitches the first time it comes into view
+renderer.compile(scene, camera);
+scene.traverse((o) => {
+  for (const m of [].concat(o.material || []))
+    for (const k of ['map', 'normalMap']) if (m[k]?.image) renderer.initTexture(m[k]);
+});
 frame();
 
 addEventListener('resize', () => {

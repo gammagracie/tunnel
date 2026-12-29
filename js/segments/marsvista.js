@@ -4,39 +4,36 @@
 // cascades that look like rows of burnt trees, and a deep pit crater.
 // A sudden burst of alien daylight in the middle of the night ride.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowSprite, sharedGlow, rng } from '../lib/helpers.js';
+import { glowSprite, sharedGlow, normalTexture, terrain, fbm, smoothstep, rng } from '../lib/helpers.js';
 
-// frost sheet eaten into tan holes with layered gold rims (swiss-cheese terrain)
-function frostTexture(r) {
-  const s = 512;
+// Swiss-cheese terrain from one tiling noise field: smooth ice, terraced gold
+// rims where it has collapsed, rough tan floor inside the pits.
+const SIZE = 512;
+const field = (u, v) => fbm(u * 5, v * 5, 3, 5) + (fbm(u * 24, v * 24, 2, 24) - 0.5) * 0.035;
+const relief = (u, v) => {
+  const f = field(u, v), e = smoothstep(0.36, 0.45, f);
+  return e * 1.7 + 0.12 * Math.sin(e * 25) * (e > 0.02 && e < 0.98 ? 1 : 0)
+    + (1 - e) * 0.5 * fbm(u * 40, v * 40, 2, 40);
+};
+function frostTexture() {
   const c = document.createElement('canvas');
-  c.width = c.height = s;
-  const g = c.getContext('2d');
-  g.fillStyle = '#dfdde4';
-  g.fillRect(0, 0, s, s);
-  for (let i = 0; i < 26; i++) {
-    const x = r() * s, y = r() * s, rad = 14 + r() * 52;
-    // lobed blob
-    g.beginPath();
-    for (let a = 0; a <= 12; a++) {
-      const th = (a / 12) * Math.PI * 2;
-      const rr = rad * (0.7 + r() * 0.5);
-      const px = x + Math.cos(th) * rr, py = y + Math.sin(th) * rr;
-      a === 0 ? g.moveTo(px, py) : g.lineTo(px, py);
+  c.width = c.height = SIZE;
+  const g = c.getContext('2d'), img = g.createImageData(SIZE, SIZE), d = img.data;
+  for (let y = 0; y < SIZE; y++)
+    for (let x = 0; x < SIZE; x++) {
+      const u = x / SIZE, v = y / SIZE, e = smoothstep(0.36, 0.45, field(u, v));
+      const n = fbm(u * 32, v * 32, 3, 32), rim = Math.sin(Math.PI * e), i = (y * SIZE + x) * 4;
+      const ring = rim * (0.65 + 0.35 * Math.sin(e * 25));
+      d[i] = (112 + e * 108 + n * 26) * (1 - ring) + 176 * ring;
+      d[i + 1] = (94 + e * 124 + n * 26) * (1 - ring) + 130 * ring;
+      d[i + 2] = (72 + e * 160 + n * 24) * (1 - ring) + 40 * ring;
+      d[i + 3] = 255;
     }
-    g.closePath();
-    g.fillStyle = '#8f7f62';
-    g.strokeStyle = '#a8862e';
-    g.lineWidth = 5;
-    g.fill(); g.stroke();
-    g.strokeStyle = '#c9a845';
-    g.lineWidth = 2;
-    g.stroke();
-  }
+  g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
   return t;
 }
 
@@ -48,7 +45,7 @@ export default function marsvista({ length = 240, seed = 733 } = {}) {
     env: {
       fog: 0xd8b49e, density: 0.0085,
       skyTop: 0x9a6a58, skyBot: 0xe8c4a8,
-      sun: 0.9, ambient: 0.85, ambientColor: 0xffe0cc,
+      sun: 0.8, clouds: 0.35, lamp: 0.1, ambient: 0.55, ambientColor: 0xffe0cc,
     },
     audio: { drone: 0.25, pad: 0.3, bells: 0.15, chant: 0, wind: 0.9, bright: 0.8, melody: 0.35 },
 
@@ -57,66 +54,65 @@ export default function marsvista({ length = 240, seed = 733 } = {}) {
       const r = rng(seed * 31);
 
       // the frost plain, swiss-cheese terrain stretching away on both sides
-      const ftex = frostTexture(r);
-      ftex.repeat.set(6, Math.round((length + 160) / 60));
+      const ftex = frostTexture(), fnorm = normalTexture(relief, SIZE, 1.1);
+      const reps = [7, Math.round((length + 160) / 52)];
+      ftex.repeat.set(...reps); fnorm.repeat.set(...reps);
       const plain = new THREE.Mesh(
-        new THREE.PlaneGeometry(360, length + 160),
-        new THREE.MeshLambertMaterial({ map: ftex, color: 0xf2eef4 })
+        new THREE.PlaneGeometry(364, length + 160),
+        new THREE.MeshPhongMaterial({ map: ftex, normalMap: fnorm, specular: 0x556070, shininess: 30 })
       );
       plain.rotation.x = -Math.PI / 2;
       plain.position.set(0, -6, -length / 2);
       g.add(plain);
 
-      // soft pink dunes — squashed domes drifting over the plain
-      const duneGeos = [], crestGeos = [];
-      const dunes = [];
-      for (let i = 0; i < 46; i++) {
-        const dx = (r() - 0.5) * 2 * (16 + r() * 150);
-        if (Math.abs(dx) < 9) continue;                 // keep the rail clear
-        const dz = -(r() * (length + 80)) + 20;
-        const dw = 10 + r() * 26, dh = 2 + r() * 4.5;
-        const dome = new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-        dome.scale(dw, dh, dw * (0.6 + r() * 0.5));
-        dome.rotateY(r() * Math.PI);
-        dome.translate(dx, -6, dz);
-        duneGeos.push(dome);
-        dunes.push({ dx, dz, dw, dh });
-        // icy crest sheen on the windward shoulder
-        const cap = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 3);
-        cap.scale(dw * 0.55, dh * 0.8, dw * 0.35);
-        cap.translate(dx - dw * 0.2, -5.6, dz);
-        crestGeos.push(cap);
-      }
-      g.add(new THREE.Mesh(mergeGeometries(duneGeos),
-        new THREE.MeshLambertMaterial({ color: 0xd8a28c })));
-      g.add(new THREE.Mesh(mergeGeometries(crestGeos),
-        new THREE.MeshLambertMaterial({ color: 0xdfe2ea, transparent: true, opacity: 0.55 })));
+      // a sea of dunes breaking over the ice: sharp crests, soft windward backs
+      const pit = { x: 42, z: -length * 0.55 };
+      const duneAt = (x, z) => {
+        const w = fbm(x * 0.02 + 5, z * 0.02 + 5, 3);
+        const ph = x * 0.045 + z * 0.028 + w * 7, s = ph - Math.floor(ph);
+        const ridge = s < 0.72 ? smoothstep(0, 0.72, s) : 1 - smoothstep(0.72, 1, s);
+        const amount = smoothstep(9, 46, Math.abs(x)) * smoothstep(0.34, 0.6, fbm(x * 0.013 + 60, z * 0.013 + 60, 3));
+        const clear = smoothstep(20, 40, Math.hypot(x - pit.x, z - pit.z));
+        return { h: -6.8 + amount * clear * (2 + ridge * 11), crest: ridge * amount * clear };
+      };
+      const pink = new THREE.Color(0xd99a84), shadow = new THREE.Color(0xa8604c), ice = new THREE.Color(0xd8e6ec);
+      g.add(terrain({
+        width: 420, near: 80, far: -length - 80, nx: 150, nz: 190,
+        height: (x, z) => duneAt(x, z).h,
+        paint(x, z, h, c) {
+          const n = fbm(x * 0.11, z * 0.11, 3), { crest } = duneAt(x, z);
+          c.copy(shadow).lerp(pink, 0.35 + n * 0.8).lerp(ice, smoothstep(0.58, 0.85, crest) * smoothstep(0.4, 0.62, n) * 0.8);
+        },
+      }));
 
-      // dark sand cascades on the crests — the "burnt tree" rows
-      const treeGeos = [];
-      for (const d of dunes) {
-        if (r() > 0.6) continue;
-        const n = 5 + Math.floor(r() * 9);
-        const baseY = -6 + d.dh * 0.82;
-        for (let i = 0; i < n; i++) {
-          const tr = new THREE.ConeGeometry(0.1 + r() * 0.1, 1 + r() * 1.6, 5);
-          tr.translate(
-            d.dx + (i - n / 2) * (0.5 + r() * 0.5) - d.dw * 0.15,
-            baseY + 0.5,
-            d.dz + (r() - 0.5) * d.dw * 0.3);
-          treeGeos.push(tr);
-        }
+      // dark sand cascading off the crests — the rows that read as burnt trees
+      const sprigs = [];
+      for (let tries = 0; tries < 9000 && sprigs.length < 900; tries++) {
+        const x = (r() - 0.5) * 220, z = -r() * (length + 40) + 10, d = duneAt(x, z);
+        if (d.crest < 0.72 || fbm(x * 0.07 + 9, z * 0.07, 2) < 0.52) continue;
+        sprigs.push([x, d.h, z]);
       }
-      g.add(new THREE.Mesh(mergeGeometries(treeGeos),
-        new THREE.MeshLambertMaterial({ color: 0x1e120c })));
+      const trees = new THREE.InstancedMesh(new THREE.ConeGeometry(0.16, 1, 5),
+        new THREE.MeshLambertMaterial({ color: 0x2a140c }), sprigs.length);
+      const dummy = new THREE.Object3D();
+      sprigs.forEach(([x, y, z], i) => {
+        const h = 1 + r() * 2.2;
+        dummy.position.set(x, y + h * 0.4, z);
+        dummy.rotation.set((r() - 0.5) * 0.3, 0, (r() - 0.5) * 0.3);
+        dummy.scale.set(1, h, 1);
+        dummy.updateMatrix(); trees.setMatrixAt(i, dummy.matrix);
+      });
+      trees.frustumCulled = false;
+      g.add(trees);
 
       // the pit crater — a dark well with a gold dust rim, off to the right
       {
-        const px = 42, pz = -length * 0.55, pr = 16;
+        const px = pit.x, pz = pit.z, pr = 16;
         const rim = new THREE.Mesh(
           new THREE.TorusGeometry(pr, 2.6, 10, 36),
-          new THREE.MeshLambertMaterial({ color: 0xb08a3a })
+          new THREE.MeshLambertMaterial({ color: 0x8f6c30 })
         );
+        rim.scale.z = 0.35;
         rim.rotation.x = -Math.PI / 2;
         rim.position.set(px, -5.9, pz);
         g.add(rim);

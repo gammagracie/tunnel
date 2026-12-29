@@ -57,7 +57,7 @@ export default function stargate({ length = 240, seed = 311 } = {}) {
     build() {
       const g = new THREE.Group();
       const r = rng(seed * 617);
-      g.add(tunnelShell({ length, radius: 12, color: 0x030209 }));
+      g.add(tunnelShell({ length, radius: 12, color: 0x120c2a, style: 'rock', rough: 0.12, light: 0.09 }));
       g.add(tunnelRibs({ length, radius: 12, step: 16, color: 0x17102e }));
 
       const mouthA = portalRing(0xcf9bff, 5.6); mouthA.position.z = -2; g.add(mouthA);

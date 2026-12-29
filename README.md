@@ -11,8 +11,25 @@ Controls: tap/click to board · arrow keys (hold) or drag to look around
 (you can spin all the way around) ·
 scroll wheel, − / + keys or the on-screen − + to change speed
 (keep slowing past zero to ride in reverse) ·
-double-tap space (or ❙❙) to pause and resume · M (or ♪) to mute.
+double-tap space (or ❙❙) to pause and resume · M (or ♪) for sound, which starts off · N (or the map button) for the map.
 The gaze drifts back to center a couple of seconds after you let go.
+
+## Branches and the map
+
+`spurs` in `js/segments/registry.js` lists the branches off the main loop. A
+glowing sign and green gate mark each one; look toward that side as you cross
+to take it. Riding out of either end returns you to the loop.
+
+The map (`js/map.js`) draws itself from the ride and spur lists, so new worlds
+and branches show up on it automatically. Tap any stop to travel there.
+
+## Light
+
+The engine owns three lights: a hemisphere fill (`env.ambient`), a sun
+(`env.sun`) and a lamp on the cab (`env.lamp`, default 1) that rakes across
+walls as they pass. `env.clouds` and `env.stars` (0 to 1) dress the sky. Use Lambert
+or Phong materials for anything that should have shape. `terrain`, `rockPortal`,
+`tunnelShell({ style })` and `loadPhoto` in `js/lib/helpers.js` do the heavy lifting.
 
 ## Architecture — adding rooms, paths, experiences
 

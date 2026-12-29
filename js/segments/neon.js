@@ -1,7 +1,7 @@
 // Neon lattice tunnel — electric violet-white diamond geometry on dark walls,
 // inspired by the LED lattice corridor footage.
 import * as THREE from 'three';
-import { tunnelShell, tunnelRibs, portalRing, neonBars, glowSprite, rng } from '../lib/helpers.js';
+import { tunnelShell, tunnelRibs, portalRing, neonBars, pulseBars, glowSprite, rng } from '../lib/helpers.js';
 
 export default function neon({ length = 220, seed = 11 } = {}) {
   return {
@@ -24,32 +24,22 @@ export default function neon({ length = 220, seed = 11 } = {}) {
       const mouthA = portalRing(0xb9a4ff); mouthA.position.z = -2; g.add(mouthA);
       const mouthB = portalRing(0xb9a4ff); mouthB.position.z = -(length - 2); g.add(mouthB);
 
-      // Diamond/X lattice panels on both walls, two phase groups for pulsing.
-      const groupsBars = [[], []];
-      const wallX = 5.0;
-      for (let z = 14; z < length - 10; z += 13) {
-        const phase = Math.floor(z / 13) % 2;
-        for (const side of [-1, 1]) {
-          const x = side * wallX;
-          const zz = -z, h = 2.6, w = 5.2;
-          const y0 = 0.4, y1 = y0 + h, ym = (y0 + y1) / 2;
-          const bars = [
-            // X
-            { from: [x, y0, zz - w / 2], to: [x, y1, zz + w / 2] },
-            { from: [x, y1, zz - w / 2], to: [x, y0, zz + w / 2] },
-            // diamond
-            { from: [x, ym, zz - w / 2], to: [x, y1 + 0.9, zz] },
-            { from: [x, y1 + 0.9, zz], to: [x, ym, zz + w / 2] },
-            { from: [x, ym, zz + w / 2], to: [x, y0 - 0.9, zz] },
-            { from: [x, y0 - 0.9, zz], to: [x, ym, zz - w / 2] },
-          ];
-          if (r() > 0.5) bars.push(
-            { from: [x, y0 - 1.6, zz - w / 2], to: [x, y1 + 1.6, zz + w / 2] });
-          groupsBars[phase].push(...bars);
+      // diagrid of light wrapping the full tube: over, under and around you
+      const R = 6.1, N = 10, STEP = 7;
+      const at = (k, z) => {
+        const a = (k / N) * Math.PI * 2;
+        return [Math.cos(a) * R, Math.sin(a) * R, -z];
+      };
+      const violet = [], white = [];
+      for (let i = 0, z = 8; z < length - 12; i++, z += STEP)
+        for (let k = 0; k < N; k++) {
+          const o = (i % 2) * 0.5;
+          (k % 2 ? violet : white).push(
+            { from: at(k + o, z), to: at(k + o + 0.5, z + STEP), thick: 0.06 },
+            { from: at(k + o, z), to: at(k + o - 0.5, z + STEP), thick: 0.06 });
         }
-      }
-      const latA = neonBars(groupsBars[0], 0xcbb8ff, 0.95);
-      const latB = neonBars(groupsBars[1], 0xeae2ff, 0.95);
+      const latA = pulseBars(violet, 0x9a78ff, 0.02);
+      const latB = pulseBars(white, 0xe4daff, 0.02);
       g.add(latA, latB);
 
       // ceiling runner lights
@@ -71,8 +61,8 @@ export default function neon({ length = 220, seed = 11 } = {}) {
       return {
         group: g,
         update(t) {
-          latA.material.opacity = 0.62 + 0.38 * Math.sin(t * 1.1);
-          latB.material.opacity = 0.62 + 0.38 * Math.sin(t * 1.1 + Math.PI);
+          latA.material.uniforms.t.value = t;
+          latB.material.uniforms.t.value = t + 1.4;
           for (const o of orbs) {
             o.s.position.y += Math.sin(t * 0.8 + o.ph) * 0.004;
             o.s.material.opacity = 0.32 + 0.22 * Math.sin(t * 1.7 + o.ph);

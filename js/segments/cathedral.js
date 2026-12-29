@@ -1,7 +1,7 @@
 // Light cathedral — tall golden arches, shafts of heavenly light falling
 // through haze, motes drifting. The brightest, most chant-heavy room.
 import * as THREE from 'three';
-import { tunnelShell, portalRing, glowSprite, gradientTexture, rng } from '../lib/helpers.js';
+import { tunnelShell, tunnelRibs, wallNormals, portalRing, glowSprite, gradientTexture, rng } from '../lib/helpers.js';
 
 export default function cathedral({ length = 240, seed = 67 } = {}) {
   return {
@@ -18,10 +18,19 @@ export default function cathedral({ length = 240, seed = 67 } = {}) {
     build() {
       const g = new THREE.Group();
       const r = rng(seed * 101);
-      g.add(tunnelShell({ length, radius: 12, color: 0x0f0b06 }));
+      g.add(tunnelShell({ length, radius: 12, color: 0x6a5230, style: 'stone', light: 0.3 }));
 
       const mouthA = portalRing(0xffd98a, 6); mouthA.position.set(0, 1.5, -2); g.add(mouthA);
       const mouthB = portalRing(0xffd98a, 6); mouthB.position.set(0, 1.5, -(length - 2)); g.add(mouthB);
+
+      g.add(tunnelRibs({ length, radius: 12, step: 14, color: 0x8a6a3a, thick: 0.5, sides: 32 }));
+      const paving = wallNormals('stone').clone();
+      paving.repeat.set(4, length / 5); paving.needsUpdate = true;
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, length),
+        new THREE.MeshPhongMaterial({ color: 0x5a4424, specular: 0xffd98a, shininess: 45, normalMap: paving }));
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.set(0, -2, -length / 2);
+      g.add(floor);
 
       // golden arches marching down the nave
       const archMat = new THREE.MeshBasicMaterial({
@@ -53,16 +62,15 @@ export default function cathedral({ length = 240, seed = 67 } = {}) {
       for (let z = 18; z < length - 12; z += 22) {
         const w = 2.2 + r() * 2.4;
         const m = new THREE.Mesh(
-          new THREE.PlaneGeometry(w, 14),
+          new THREE.CylinderGeometry(w * 0.22, w * 0.8, 15, 20, 1, true),
           new THREE.MeshBasicMaterial({
-            map: shaftTex, transparent: true, opacity: 0.8,
+            map: shaftTex, transparent: true, opacity: 0.4,
             blending: THREE.AdditiveBlending, depthWrite: false,
             side: THREE.DoubleSide,
           })
         );
         m.position.set((r() - 0.5) * 7, 4.5, -z);
         m.rotation.z = (r() - 0.5) * 0.5;
-        m.rotation.y = (r() - 0.5) * 0.8;
         shafts.push({ m, ph: r() * 6 });
         g.add(m);
         // source bloom at the top of each shaft
@@ -98,7 +106,7 @@ export default function cathedral({ length = 240, seed = 67 } = {}) {
         group: g,
         update(t, dt) {
           for (const a of arches) a.m.material.opacity = 0.6 + 0.3 * Math.sin(t * 0.4 + a.ph);
-          for (const s of shafts) s.m.material.opacity = 0.5 + 0.3 * Math.sin(t * 0.3 + s.ph);
+          for (const s of shafts) s.m.material.opacity = 0.26 + 0.14 * Math.sin(t * 0.3 + s.ph);
           altar.material.opacity = 0.8 + 0.15 * Math.sin(t * 0.25);
           const arr = pgeo.attributes.position.array;
           for (let i = 0; i < n; i++) {

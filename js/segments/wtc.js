@@ -6,7 +6,7 @@
 // Uses the engine's per-segment `elevation(camZ)` hook.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { neonBars, glowSprite, sharedGlow, rng } from '../lib/helpers.js';
+import { neonBars, tunnelRibs, glowSprite, sharedGlow, rng } from '../lib/helpers.js';
 
 const RISE = 58;            // roof height
 const UP_END = 110;         // ascent finishes here
@@ -25,7 +25,7 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
     env: {
       fog: 0x10131e, density: 0.0022,
       skyTop: 0x0a1226, skyBot: 0x3c2a46,
-      sun: 0.25, ambient: 0.5, ambientColor: 0xb8c4e8,
+      sun: 0.12, stars: 1, clouds: 0.25, lamp: 0.25, ambient: 0.6, ambientColor: 0xb8c4e8,
     },
     audio: { drone: 0.25, pad: 0.4, bells: 0.15, chant: 0, wind: 0.7, bright: 0.6, melody: 0.4 },
 
@@ -50,6 +50,18 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
         tube.rotation.x = Math.PI / 2;
         tube.position.z = -shaftLen / 2 + 6;
         shaft.add(tube);
+        const ribs = tunnelRibs({ length: shaftLen, radius: 8.4, step: 7, color: 0x5a7aa8, thick: 0.16, sides: 28 });
+        ribs.position.z = 6;
+        shaft.add(ribs);
+        // escalator treads, passing beneath the cab
+        const steps = [];
+        for (let i = 0; i < 90; i++) {
+          const s = new THREE.BoxGeometry(5.6, 0.5, 0.9);
+          s.translate(0, -2.6, -i * (shaftLen / 90));
+          steps.push(s);
+        }
+        shaft.add(new THREE.Mesh(mergeGeometries(steps),
+          new THREE.MeshPhongMaterial({ color: 0x4a5468, specular: 0x9fc8ff, shininess: 60 })));
         // twin light ribbons running up both sides of the climb
         const step = shaftLen / 30;
         for (const sx of [-6.2, 6.2])
@@ -117,68 +129,101 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
       deck.add(beacon);
       g.add(deck);
 
-      // ---- the city far below: dark towers + thousands of lit windows
-      const towerGeos = [];
-      const towers = [];
-      for (let i = 0; i < 110; i++) {
-        const w = 6 + r() * 16, d = 6 + r() * 16;
-        const h = 14 + r() * 46;
-        const x = (r() - 0.5) * 2 * (40 + r() * 320);
-        if (Math.abs(x) < 22) continue;                   // keep the rail corridor clear
-        const z = -(r() * (length + 200)) + 60;
-        const box = new THREE.BoxGeometry(w, h, d);
-        box.translate(x, -70 + h / 2, z);
+      // ---- the city below: a street grid of towers with lit facades
+      const facade = (() => {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+        const x = c.getContext('2d');
+        x.fillStyle = '#070a14'; x.fillRect(0, 0, 256, 512);
+        for (let j = 0; j < 64; j++) {
+          const floorLit = r();
+          for (let i = 0; i < 32; i++) {
+            if (r() > 0.16 + floorLit * 0.42) continue;
+            const l = 45 + r() * 40;
+            x.fillStyle = r() > 0.28 ? `hsl(${34 + r() * 14},85%,${l}%)` : `hsl(${205 + r() * 20},60%,${l}%)`;
+            x.fillRect(i * 8 + 2, j * 8 + 2, 4, 5);
+          }
+        }
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = 8;
+        return t;
+      })();
+      const BASE = -70, towerGeos = [], roofs = [];
+      const tower = (x, z, w, h, d, y = BASE) => {
+        const box = new THREE.BoxGeometry(w, h, d), uv = box.attributes.uv;
+        const ox = Math.floor(r() * 32) / 32, oy = Math.floor(r() * 64) / 64;
+        for (let i = 0; i < uv.count; i++) {
+          const top = i >= 8 && i < 16, side = i < 8 ? d : w;     // roofs sample one dark texel
+          uv.setXY(i, top ? 0.002 : ox + uv.getX(i) * Math.max(1, Math.round(side / 1.1)) / 32,
+            top ? 0.002 : oy + uv.getY(i) * Math.round(h / 1.4) / 64);
+        }
+        box.translate(x, y + h / 2, z);
         towerGeos.push(box);
-        towers.push({ x, z, w, d, h });
-      }
-      g.add(new THREE.Mesh(mergeGeometries(towerGeos),
-        new THREE.MeshLambertMaterial({ color: 0x232a3c, emissive: 0x0e1322 })));
-
-      // window lights sampled on tower faces
-      const WN = 3200;
-      const wpos = new Float32Array(WN * 3);
-      const warm = new THREE.Color(0xffd9a0), cool = new THREE.Color(0xa8c8ff);
-      const wcol = new Float32Array(WN * 3);
-      for (let i = 0; i < WN; i++) {
-        const tw = towers[Math.floor(r() * towers.length)];
-        const face = r() > 0.5 ? 1 : -1;
-        const alongX = r() > 0.5;
-        wpos[i * 3] = tw.x + (alongX ? (r() - 0.5) * tw.w : face * tw.d / 2);
-        wpos[i * 3 + 1] = -70 + r() * tw.h;
-        wpos[i * 3 + 2] = tw.z + (alongX ? face * tw.d / 2 : (r() - 0.5) * tw.d);
-        const c = r() > 0.35 ? warm : cool;
-        wcol[i * 3] = c.r; wcol[i * 3 + 1] = c.g; wcol[i * 3 + 2] = c.b;
-      }
-      const wgeo = new THREE.BufferGeometry();
-      wgeo.setAttribute('position', new THREE.BufferAttribute(wpos, 3));
-      wgeo.setAttribute('color', new THREE.BufferAttribute(wcol, 3));
-      const windows = new THREE.Points(wgeo, new THREE.PointsMaterial({
-        map: sharedGlow(), size: 3.4, vertexColors: true, sizeAttenuation: false,
-        transparent: true, opacity: 1,
+      };
+      for (let gx = -15; gx <= 15; gx++)
+        for (let gz = 0; gz < 24; gz++) {
+          const x = gx * 21 + (r() - 0.5) * 4, z = 70 - gz * 21 + (r() - 0.5) * 4;
+          if (r() < 0.12 || (Math.abs(x) < 24 && z > -UP_END - 26)) continue;   // clear of the escalator
+          if (Math.abs(x) < 24 && z < -DOWN_START + 12) continue;               // and of the descent
+          const near = 1 - Math.min(1, Math.abs(gx) / 15);
+          const h = 16 + Math.pow(r(), 2) * (34 + near * 62), w = 9 + r() * 6, d = 9 + r() * 6;
+          tower(x, z, w, h, d);
+          if (h > 44) {                                     // setbacks on the tall ones
+            tower(x, z, w * 0.66, h * 0.16, d * 0.66, BASE + h);
+            roofs.push(x, BASE + h * 1.16 + 1.2, z);
+          }
+        }
+      g.add(new THREE.Mesh(mergeGeometries(towerGeos), new THREE.MeshBasicMaterial({ map: facade, color: 0xffffff })));
+      const rgeo = new THREE.BufferGeometry();
+      rgeo.setAttribute('position', new THREE.Float32BufferAttribute(roofs, 3));
+      const beacons = new THREE.Points(rgeo, new THREE.PointsMaterial({
+        map: sharedGlow(), color: 0xff3a30, size: 3.2, transparent: true,
         blending: THREE.AdditiveBlending, depthWrite: false,
       }));
-      g.add(windows);
+      g.add(beacons);
 
-      // avenues: long faint light strips threading the grid
-      for (let i = 0; i < 7; i++) {
-        const ave = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.2, length + 260),
-          new THREE.MeshBasicMaterial({
-            color: 0xff9a50, transparent: true, opacity: 0.34,
-            blending: THREE.AdditiveBlending, depthWrite: false,
-          })
-        );
-        ave.rotation.x = -Math.PI / 2;
-        ave.position.set((r() - 0.5) * 640, -69.6, -length / 2);
-        g.add(ave);
+      // traffic streaming both ways down every avenue and cross street
+      const CN = 1500, cpos = new Float32Array(CN * 3), ccol = new Float32Array(CN * 3), cars = [];
+      for (let i = 0; i < CN; i++) {
+        const along = r() < 0.65, lane = Math.round((r() - 0.5) * 28) * 21 + 10.5, dir = r() < 0.5 ? 1 : -1;
+        cars.push({ along, lane: lane + dir * 0.9, dir, p: r() * 520, v: 7 + r() * 9 });
+        const c = dir > 0 ? [1, 0.86, 0.62] : [1, 0.16, 0.08];
+        ccol.set(c, i * 3);
       }
+      const cgeo = new THREE.BufferGeometry();
+      cgeo.setAttribute('position', new THREE.BufferAttribute(cpos, 3));
+      cgeo.setAttribute('color', new THREE.BufferAttribute(ccol, 3));
+      const traffic = new THREE.Points(cgeo, new THREE.PointsMaterial({
+        map: sharedGlow(), size: 2, vertexColors: true, transparent: true, opacity: 0.9,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      traffic.frustumCulled = false;
+      g.add(traffic);
+      const street = new THREE.Mesh(new THREE.PlaneGeometry(760, 640),
+        new THREE.MeshBasicMaterial({ color: 0x140d12 }));
+      street.rotation.x = -Math.PI / 2;
+      street.position.set(0, BASE - 0.2, -180);
+      g.add(street);
 
       // a low moon over the skyline
       const moon = glowSprite(0xe8e4d8, 10, 0.8);
       moon.position.set(180, 40, -length - 160);
       g.add(moon);
 
-      return { group: g };
+      return {
+        group: g,
+        update(t) {
+          for (let i = 0; i < CN; i++) {
+            const c = cars[i], s = ((c.p + c.dir * c.v * t) % 520 + 520) % 520;
+            cpos[i * 3] = c.along ? c.lane : s - 260;
+            cpos[i * 3 + 1] = BASE + 0.6;
+            cpos[i * 3 + 2] = c.along ? 80 - s : c.lane - 160;
+          }
+          cgeo.attributes.position.needsUpdate = true;
+          beacons.material.opacity = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(t * 2), 4);
+        },
+      };
     },
   };
 }

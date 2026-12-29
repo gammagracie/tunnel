@@ -81,8 +81,6 @@ export class AudioEngine {
     this._startChantCycle();
     this._startMelody();
 
-    // fade master in
-    this.master.gain.linearRampToValueAtTime(0.85, ctx.currentTime + 3);
     this.setProfile(this.profile, 1.5);
   }
 
@@ -314,6 +312,9 @@ export class AudioEngine {
     if (!this.started) return;
     const { ctx } = this;
     const now = ctx.currentTime;
+    // at high speed thresholds arrive faster than a swell lasts; never stack them
+    if (now - (this.lastSwell ?? -Infinity) < 5) return;
+    this.lastSwell = now;
     // airy noise riser
     const n = ctx.createBufferSource();
     n.buffer = this._noiseBuffer(); n.loop = true;
@@ -369,6 +370,9 @@ export class AudioEngine {
 
   setMuted(m) {
     if (!this.started) return;
-    this.master.gain.setTargetAtTime(m ? 0 : 0.85, this.ctx.currentTime, 0.3);
+    const now = this.ctx.currentTime, g = this.master.gain, v = g.value;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(v, now);
+    g.linearRampToValueAtTime(m ? 0 : 0.85, now + (m ? 0.15 : 1.5));
   }
 }

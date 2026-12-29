@@ -5,7 +5,7 @@
 // Images: assets/mars/ (NASA/JPL-Caltech, public domain — see captions).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowSprite, sharedGlow, rng } from '../lib/helpers.js';
+import { glowSprite, sharedGlow, rng, terrain, rockPortal, fbm, smoothstep, loadPhoto } from '../lib/helpers.js';
 
 // The exhibition. aspect = width/height of the source file.
 const PHOTOS = [
@@ -42,6 +42,19 @@ function plaqueTexture(title, note) {
   return t;
 }
 
+// Feather a photo into the haze: soft borders, and the pure-black gaps in
+// NASA's stitched mosaics drop out instead of showing as dark blocks.
+function dissolveEdges(mat) {
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec2 vEdge;\nvoid main() {\n vEdge = uv;');
+    s.fragmentShader = s.fragmentShader.replace('void main() {', 'varying vec2 vEdge;\nvoid main() {')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec2 ed = min(vEdge, 1.0 - vEdge);
+        diffuseColor.a *= smoothstep(0.0, 0.07, ed.x) * smoothstep(0.0, 0.12, ed.y)
+          * smoothstep(0.004, 0.03, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));`);
+  };
+}
+
 export default function mars({ length = 250, seed = 571 } = {}) {
   return {
     id: `mars-${seed}`,
@@ -50,7 +63,7 @@ export default function mars({ length = 250, seed = 571 } = {}) {
     env: {
       fog: 0xc98a58, density: 0.006,
       skyTop: 0x7a4a36, skyBot: 0xdfa066,
-      sun: 0.55, ambient: 0.75, ambientColor: 0xe8b088,
+      sun: 0.75, lamp: 0.2, ambient: 0.6, ambientColor: 0xe8b088,
     },
     audio: { drone: 0.3, pad: 0.3, bells: 0.12, chant: 0.08, wind: 0.65, bright: 0.7, melody: 0.25 },
 
@@ -58,27 +71,25 @@ export default function mars({ length = 250, seed = 571 } = {}) {
       const g = new THREE.Group();
       const r = rng(seed * 137);
 
-      // rust desert floor
-      const ground = new THREE.Mesh(
-        new THREE.PlaneGeometry(1400, length + 500),
-        new THREE.MeshLambertMaterial({ color: 0x8a4a2c })
-      );
-      ground.rotation.x = -Math.PI / 2;
-      ground.position.set(0, -22, -length / 2);
-      g.add(ground);
-
-      // mesas dissolving into the haze (flat-topped cylinders)
-      const mesaMat = new THREE.MeshLambertMaterial({ color: 0x9c5634 });
-      for (let i = 0; i < 9; i++) {
-        const rad = 50 + r() * 120;
-        const m = new THREE.Mesh(
-          new THREE.CylinderGeometry(rad * (0.5 + r() * 0.3), rad, 18 + r() * 30, 9),
-          mesaMat
-        );
-        const side = r() > 0.5 ? 1 : -1;
-        m.position.set(side * (160 + r() * 320), -22, -r() * length);
-        g.add(m);
-      }
+      // rust desert: rippled flats rising into stepped, banded mesas
+      const heightAt = (x, z) => {
+        const n = fbm(x * 0.009 + 20, z * 0.012 + 20, 5);
+        const m = smoothstep(0.42, 0.62, n) * smoothstep(40, 190, Math.abs(x));
+        const steps = m * 5, s = Math.floor(steps) + smoothstep(0.55, 1, steps % 1);
+        return -22 + s * 13 + (fbm(x * 0.09, z * 0.09, 3) - 0.5) * 3;
+      };
+      const dust = new THREE.Color(0xb0603a), rust = new THREE.Color(0x6e2f1c), pale = new THREE.Color(0xdba273);
+      g.add(terrain({
+        width: 1400, near: 90, far: -length - 70, nx: 120, nz: 130, height: heightAt,
+        paint(x, z, h, c) {
+          const n = fbm(x * 0.05, z * 0.05, 3);
+          const band = 0.5 + 0.5 * Math.sin(h * 0.9 + n * 2);
+          c.copy(dust).lerp(h > -17 ? (band > 0.5 ? pale : rust) : rust, h > -17 ? 0.55 : n * 0.6);
+        },
+      }));
+      const cliff = rockPortal({ color: 0x9a4f30, face: 1, seed: 3 });
+      cliff.position.z = -length + 1;
+      g.add(cliff);
 
       // scattered boulders near the line, one merged mesh
       const rockGeos = [];
@@ -88,7 +99,9 @@ export default function mars({ length = 250, seed = 571 } = {}) {
         const side = r() > 0.5 ? 1 : -1;
         rock.rotateY(r() * Math.PI);
         rock.rotateX(r() * 0.6);
-        rock.translate(side * (8 + r() * 60), -22 + s * 0.5, -r() * length);
+        rock.translate(0, 0, 0);
+        const bx = side * (8 + r() * 60), bz = -r() * length;
+        rock.translate(bx, heightAt(bx, bz) + s * 0.3, bz);
         rockGeos.push(rock);
       }
       g.add(new THREE.Mesh(mergeGeometries(rockGeos),
@@ -101,7 +114,6 @@ export default function mars({ length = 250, seed = 571 } = {}) {
       g.add(beam);
 
       // ---- the NASA photo steles
-      const loader = new THREE.TextureLoader();
       const lamps = [];
       const spacing = (length - 60) / PHOTOS.length;
       PHOTOS.forEach((ph, i) => {
@@ -114,20 +126,20 @@ export default function mars({ length = 250, seed = 571 } = {}) {
 
         // the photo as a concave panorama arc wrapping around the rail —
         // you ride through the middle of the image, not past a flat screen
-        const HH = ph.aspect > 2.5 ? 6.5 : 6;
-        const WW = Math.min(28, HH * ph.aspect);
+        const HH = Math.min(ph.aspect > 2.5 ? 7.5 : 7, 34 / ph.aspect);
+        const WW = HH * ph.aspect;
         const R = Math.max(9, WW / 2.2);
         const arc = WW / R;
         const center = side < 0 ? -Math.PI / 2 : Math.PI / 2;  // face the arc at its side
-        const mat = new THREE.MeshBasicMaterial({ color: 0x9a6a4c, side: THREE.BackSide });
+        const mat = new THREE.MeshBasicMaterial({ color: 0x9a6a4c, side: THREE.BackSide, transparent: true, depthWrite: false });
+        dissolveEdges(mat);
         const pano = new THREE.Mesh(
           new THREE.CylinderGeometry(R, R, HH, 36, 1, true, center - arc / 2, arc),
           mat
         );
         pano.position.set(0, 3, z);
         g.add(pano);
-        loader.load(ph.src, (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
+        loadPhoto(ph.src, (tex) => {
           tex.wrapS = THREE.RepeatWrapping;
           tex.repeat.x = -1;                 // seen from inside, so un-mirror
           tex.offset.x = 1;
@@ -163,12 +175,12 @@ export default function mars({ length = 250, seed = 571 } = {}) {
       }
       const dgeo = new THREE.BufferGeometry();
       dgeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
-      const dust = new THREE.Points(dgeo, new THREE.PointsMaterial({
+      const dustPts = new THREE.Points(dgeo, new THREE.PointsMaterial({
         map: sharedGlow(), color: 0xd9a070, size: 0.5,
         transparent: true, opacity: 0.22,
         blending: THREE.AdditiveBlending, depthWrite: false,
       }));
-      g.add(dust);
+      g.add(dustPts);
 
       // two tiny moons low in the sky (Phobos & Deimos, suggested)
       const phobos = glowSprite(0xd8c8b8, 1.6, 0.7);
