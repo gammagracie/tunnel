@@ -20,6 +20,9 @@ The gaze drifts back to center a couple of seconds after you let go.
 glowing sign and green gate mark each one; look toward that side as you cross
 to take it. Riding out of either end returns you to the loop.
 
+Long branches can name the places you pass: `places: [{ at: 105, name: 'Westminster' }]`,
+with `at` measured from the start of the segment.
+
 The map (`js/map.js`) draws itself from the ride and spur lists, so new worlds
 and branches show up on it automatically. Tap any stop to travel there.
 
@@ -30,6 +33,11 @@ The engine owns three lights: a hemisphere fill (`env.ambient`), a sun
 walls as they pass. `env.clouds` and `env.stars` (0 to 1) dress the sky. Use Lambert
 or Phong materials for anything that should have shape. `terrain`, `rockPortal`,
 `tunnelShell({ style })` and `loadPhoto` in `js/lib/helpers.js` do the heavy lifting.
+`env.sunSide: 'right'` moves the sun across. For water use `openSea` (shoreline,
+shallows, foam) or `rippleMirror` (true reflections; one per world, it renders twice).
+
+`js/lib/kit.js` is for built places: `sculpt()` merges hundreds of coloured
+shapes into one draw call, `city()` makes buildings with lit windows, and `flock()` adds gulls.
 
 ## Architecture — adding rooms, paths, experiences
 

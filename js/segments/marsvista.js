@@ -55,25 +55,29 @@ export default function marsvista({ length = 240, seed = 733 } = {}) {
 
       // the frost plain, swiss-cheese terrain stretching away on both sides
       const ftex = frostTexture(), fnorm = normalTexture(relief, SIZE, 1.1);
-      const reps = [7, Math.round((length + 160) / 52)];
-      ftex.repeat.set(...reps); fnorm.repeat.set(...reps);
+      // real hole in the ice where the pit crater sinks through it
+      const pit = { x: 42, z: -length * 0.55 };
+      const PW = 182, z0 = -length / 2, hl = length / 2 + 80;
+      const sheet = new THREE.Shape([[-PW, -hl], [PW, -hl], [PW, hl], [-PW, hl]].map(([a, b]) => new THREE.Vector2(a, b)));
+      sheet.holes.push(new THREE.Path().absarc(pit.x, -(pit.z - z0), 17, 0, Math.PI * 2, true));
+      ftex.repeat.set(1 / 52, 1 / 52); fnorm.repeat.set(1 / 52, 1 / 52);
       const plain = new THREE.Mesh(
-        new THREE.PlaneGeometry(364, length + 160),
+        new THREE.ShapeGeometry(sheet, 64),
         new THREE.MeshPhongMaterial({ map: ftex, normalMap: fnorm, specular: 0x556070, shininess: 30 })
       );
       plain.rotation.x = -Math.PI / 2;
-      plain.position.set(0, -6, -length / 2);
+      plain.position.set(0, -6, z0);
       g.add(plain);
 
       // a sea of dunes breaking over the ice: sharp crests, soft windward backs
-      const pit = { x: 42, z: -length * 0.55 };
       const duneAt = (x, z) => {
         const w = fbm(x * 0.02 + 5, z * 0.02 + 5, 3);
         const ph = x * 0.045 + z * 0.028 + w * 7, s = ph - Math.floor(ph);
         const ridge = s < 0.72 ? smoothstep(0, 0.72, s) : 1 - smoothstep(0.72, 1, s);
         const amount = smoothstep(9, 46, Math.abs(x)) * smoothstep(0.34, 0.6, fbm(x * 0.013 + 60, z * 0.013 + 60, 3));
         const clear = smoothstep(20, 40, Math.hypot(x - pit.x, z - pit.z));
-        return { h: -6.8 + amount * clear * (2 + ridge * 11), crest: ridge * amount * clear };
+        const sunk = 1 - smoothstep(16, 24, Math.hypot(x - pit.x, z - pit.z));   // clear of the pit shaft
+        return { h: -6.8 - sunk * 20 + amount * clear * (2 + ridge * 11), crest: ridge * amount * clear };
       };
       const pink = new THREE.Color(0xd99a84), shadow = new THREE.Color(0xa8604c), ice = new THREE.Color(0xd8e6ec);
       g.add(terrain({
@@ -105,27 +109,30 @@ export default function marsvista({ length = 240, seed = 733 } = {}) {
       trees.frustumCulled = false;
       g.add(trees);
 
-      // the pit crater — a dark well with a gold dust rim, off to the right
+      // the pit crater: terraced, dust-gold walls dropping into shadow
       {
-        const px = pit.x, pz = pit.z, pr = 16;
-        const rim = new THREE.Mesh(
-          new THREE.TorusGeometry(pr, 2.6, 10, 36),
-          new THREE.MeshLambertMaterial({ color: 0x8f6c30 })
-        );
-        rim.scale.z = 0.35;
-        rim.rotation.x = -Math.PI / 2;
-        rim.position.set(px, -5.9, pz);
-        g.add(rim);
-        const hole = new THREE.Mesh(
-          new THREE.CircleGeometry(pr - 1, 32),
-          new THREE.MeshBasicMaterial({ color: 0x120a08 })
-        );
-        hole.rotation.x = -Math.PI / 2;
-        hole.position.set(px, -5.8, pz);
-        g.add(hole);
+        const px = pit.x, pz = pit.z, S = 96, prof = [[23, -6.3], [19.5, -5.5], [17, -5.3], [15.4, -6.6], [14.4, -9], [13, -11], [12.2, -14], [9.5, -17], [6, -19], [0.01, -19.4]];
+        const curve = new THREE.SplineCurve(prof.map(([a, b]) => new THREE.Vector2(a, b)));
+        const pos = [], col = [], idx = [], c = new THREE.Color(), gold = new THREE.Color(0xa87c34), dark = new THREE.Color(0x120a08);
+        for (let k = 0; k <= 60; k++) {
+          const p = curve.getPoint(k / 60);
+          for (let a = 0; a <= S; a++) {
+            const th = (a % S) / S * Math.PI * 2, n = fbm(Math.cos(th) * 5 + 20, Math.sin(th) * 5 + 20 + k * 0.12, 4);
+            const rad = p.x * (0.93 + n * 0.14);
+            pos.push(px + Math.cos(th) * rad, p.y + (n - 0.5) * 0.9 * Math.min(1, p.x / 12), pz + Math.sin(th) * rad);
+            c.copy(gold).multiplyScalar(0.7 + n * 0.7 + 0.12 * Math.sin(p.y * 5)).lerp(dark, smoothstep(-8, -17, p.y));
+            col.push(c.r, c.g, c.b);
+            if (k < 60 && a < S) { const q = k * (S + 1) + a; idx.push(q, q + 1, q + S + 1, q + 1, q + S + 2, q + S + 1); }
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+        geo.setIndex(idx); geo.computeVertexNormals();
+        g.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
         // a glint of ice at the bottom of the pit
         const glint = glowSprite(0xcfe4f4, 4, 0.5);
-        glint.position.set(px + 3, -5.2, pz - 2);
+        glint.position.set(px + 3, -16, pz - 2);
         g.add(glint);
       }
 

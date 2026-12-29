@@ -108,13 +108,33 @@ scene.add(sun);
 
 // ---------- cab (attached to rig): hanger arm + canopy edge ----------
 {
-  const dark = new THREE.MeshBasicMaterial({ color: 0x272b31 });
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.07, 1.0), dark);
-  canopy.position.set(0, 3.9, -0.7);
-  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.2, 0.09), dark);
-  armL.position.set(-0.65, 5.0, -0.5);
-  const armR = armL.clone(); armR.position.x = 0.65;
-  rig.add(canopy, armL, armR);
+  // bowed glass canopy in a tubular frame, hung on two arms
+  const steel = new THREE.MeshPhongMaterial({ color: 0x59616c, emissive: 0x14171b, specular: 0x9aa4b0, shininess: 60 });
+  const bow = (z) => new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(-1.5, 3.55, z), new THREE.Vector3(0, 4.45, z), new THREE.Vector3(1.5, 3.55, z));
+  for (const z of [0.4, -1.7]) rig.add(new THREE.Mesh(new THREE.TubeGeometry(bow(z), 28, 0.045, 10), steel));
+  for (const f of [0, 0.5, 1]) {
+    const p = bow(0).getPoint(f);
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.1, 10), steel);
+    rail.rotation.x = Math.PI / 2;
+    rail.position.set(p.x, p.y, -0.65);
+    rig.add(rail);
+  }
+  const glassGeo = new THREE.PlaneGeometry(1, 2.1, 24, 1), gp = glassGeo.attributes.position;
+  for (let i = 0; i < gp.count; i++) {
+    const p = bow(0).getPoint(gp.getX(i) + 0.5);
+    gp.setXYZ(i, p.x, p.y, gp.getY(i) - 0.65);
+  }
+  glassGeo.computeVertexNormals();
+  rig.add(new THREE.Mesh(glassGeo, new THREE.MeshPhongMaterial({
+    color: 0x9fb8cc, specular: 0xffffff, shininess: 90, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false,
+  })));
+  for (const x of [-0.5, 0.5]) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.9, 10), steel);
+    arm.position.set(x * 0.75, 4.85, -0.65);
+    arm.rotation.z = x * 0.5;
+    rig.add(arm);
+  }
 }
 
 // ---------- build the ride: the main loop, then each spur line beyond it ----------
@@ -154,15 +174,18 @@ acc = mainTotal + defs[0].length + 60;
 for (const sp of spurs) {
   const forkSeg = segs[sp.after];
   const firstIdx = segs.length, start = acc;
+  const firstInst = instances.length;
   for (const def of sp.line) place(def);
-  routes.push({
+  const rt = {
     label: sp.label, side: sp.side,
     fork: forkSeg.start + forkSeg.def.length,   // where on the main loop it forks
     start, end: acc,                            // the spur's own dist window
     rejoin: segs[sp.rejoin].start,              // where it rejoins the loop
     firstIdx, lastIdx: segs.length - 1,
     forkIdx: sp.after, rejoinIdx: sp.rejoin,
-  });
+  };
+  routes.push(rt);
+  for (const it of instances.slice(firstInst)) it.route = rt;
   acc += 40;                                    // dead gap between lines
 }
 const WORLD = acc;
@@ -407,9 +430,10 @@ const map = createMap({
 document.getElementById('mapbtn').addEventListener('click', map.toggle);
 
 // segment name toast
-let lastSeg = -1;
-function showName(i) {
-  hud.name.textContent = envs[i].name;
+let lastSeg = -1, lastPlace = null;
+function showName(i) { toast(envs[i].name); }
+function toast(text) {
+  hud.name.textContent = text;
   hud.name.classList.remove('show');
   void hud.name.offsetWidth;
   hud.name.classList.add('show');
@@ -550,7 +574,11 @@ function frame() {
   skyUniforms.time.value = t;
 
   sky.position.copy(rig.position);
-  sun.position.set(rig.position.x - 500, 60, rig.position.z - 300);
+  // most worlds are lit from the left; env.sunSide: 'right' moves the sun across
+  const sx = segs[i].def.env.sunSide === 'right' ? 1 : -1;
+  sun.position.set(rig.position.x + sx * 500, 60, rig.position.z - 300);
+  skyUniforms.sunDir.value.x = sx * Math.abs(skyUniforms.sunDir.value.x);
+  key.position.x = sx * Math.abs(SUN_DIR.x);
 
   // segment updates
   if (i !== lastSeg) {
@@ -558,10 +586,15 @@ function frame() {
     lastSeg = i;
     showName(i);
     if (!first && began) audio.swell();   // soft riser crossing each threshold
+    lastPlace = null;
   }
+  // named places within a long segment: places: [{ at, name }]
+  const place = segs[i].def.places?.findLast((p) => dist - segs[i].start >= p.at) ?? null;
+  if (place && place !== lastPlace) { lastPlace = place; toast(place.name); }
   if (began) events.update(t, dt, rig.position, key.intensity / 2.6);
   for (const it of instances) {
-    const near = dist > it.start - 80 && dist < it.start + it.def.length + 80;
+    // a line only ever shows its own worlds, never its neighbour's
+    const near = (it.route ?? null) === route && dist > it.start - 80 && dist < it.start + it.def.length + 80;
     it.built.group.visible = near || it.ghost === true && !route && dist > mainTotal - 120;
     if (near && it.built.update) it.built.update(t, dt, dist - it.start);
   }

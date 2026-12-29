@@ -87,8 +87,8 @@ export default function liquid({ length = 220, seed = 41 } = {}) {
           g.add(cap);
         }
         // overhead lamp above each cluster
-        const lamp = glowSprite(0xdfe8ff, 7, 0.8);
-        lamp.position.set(cx, 6.5, -z);
+        const lamp = glowSprite(0xffc9a0, 3.2, 0.5);
+        lamp.position.set(cx * 0.7, 4.6, -z);
         g.add(lamp);
       }
 

@@ -25,6 +25,8 @@ import marsvista from './marsvista.js';
 import paradise from './paradise.js';
 import sagrada from './sagrada.js';
 import wtc from './wtc.js';
+import thames from './thames.js';
+import costabrava from './costabrava.js';
 
 export const ride = [
   openAir({ length: 240, variant: 'coast', seed: 7 }),
@@ -53,9 +55,13 @@ export const spurs = [
   { after: 1, rejoin: 2, side: 'right', label: 'One World Observatory',
     line: [wtc({ length: 300 })] },                     // off the neon tunnel
   { after: 3, rejoin: 4, side: 'left', label: 'Pastel Paradise',
-    line: [paradise({ length: 240 })] },                // off the jungle
+    line: [paradise({ length: 320 })] },                // off the jungle
   { after: 5, rejoin: 6, side: 'right', label: 'Sagrada Família',
     line: [sagrada({ length: 240 })] },                 // off the liquid hall
   { after: 8, rejoin: 9, side: 'left', label: 'Polar Mars',
     line: [marsvista({ length: 240 })] },               // off Mars Overlook
+  { after: 9, rejoin: 10, side: 'left', label: 'Costa Brava',
+    line: [costabrava({ length: 780 })] },              // off the second Coast
+  { after: 10, rejoin: 11, side: 'right', label: 'The Thames',
+    line: [thames({ length: 700 })] },                  // off the Night Gallery
 ];

@@ -1,6 +1,7 @@
 // Shared helpers for segment builders.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 
 let _glowTex = null;
 
@@ -178,30 +179,198 @@ export function terrain({ width, near, far, nx = 90, nz = 120, height, paint }) 
 
 // A cliff face with the track passing through it. face +1: seen on approach
 // (place at a segment's end); -1: seen looking back (place at its start).
-export function rockPortal({ color, face = 1, inner = 5.95, outer = 120, seed = 1 }) {
-  const A = 72, K = 22, pos = [], idx = [];
+export function rockPortal({ color, moss = null, face = 1, inner = 5.95, outer = 120, seed = 1 }) {
+  const A = 168, K = 56, pos = [], col = [], uv = [], idx = [];
+  const base = new THREE.Color(color), c = new THREE.Color(), green = new THREE.Color(moss ?? color);
   for (let k = 0; k <= K; k++)
     for (let a = 0; a <= A; a++) {
       const th = (a % A) / A * Math.PI * 2, cx = Math.cos(th), cy = Math.sin(th);
       const f = Math.pow(k / K, 1.7);
-      const reach = outer * (0.55 + 0.75 * noise2(cx * 3 + seed + 9, cy * 3 + 9)) * (1 + 0.9 * Math.abs(cx));
-      const rad = inner + (reach - inner) * f;
-      const n = fbm(cx * rad * 0.09 + seed * 7 + 40, cy * rad * 0.09 + 40, 5) - 0.5;
+      const reach = outer * (0.5 + 0.5 * noise2(cx * 3 + seed + 9, cy * 3 + 9) + 0.22 * fbm(cx * 13 + seed + 30, cy * 13 + 30, 3)) * (1 + 0.9 * Math.abs(cx));
+      const rad = inner + (reach - inner) * f, x = cx * rad, y = cy * rad;
+      const big = fbm(x * 0.05 + seed * 7 + 40, y * 0.05 + 40, 4) - 0.5;
+      const fine = Math.abs(fbm(x * 0.16 + seed + 80, y * 0.24 + 80, 4) - 0.5);
       const rise = Math.min(1, f * 5);
-      pos.push(cx * rad * (1 + n * 0.12 * rise), 0.6 + cy * rad * (1 + n * 0.12 * rise),
-        face * (n * 16 * rise - (rad - inner) * 0.28));
+      pos.push(x * (1 + big * 0.12 * rise), 0.6 + y * (1 + big * 0.12 * rise),
+        face * ((big * 24 - fine * 11) * rise - (rad - inner) * 0.28));
+      uv.push(x * 0.045, y * 0.045);
+      // bedding planes, darker in the cracks, planted on the shoulders
+      const band = 0.5 + 0.5 * Math.sin(y * 0.55 + big * 9);
+      c.copy(base).multiplyScalar(0.72 + band * 0.32 + big * 0.5 - fine * 0.9);
+      if (moss !== null) c.lerp(green, smoothstep(0.1, 0.3, big + 0.1) * smoothstep(0.05, 0.25, f) * 0.85);
+      col.push(c.r, c.g, c.b);
     }
   for (let k = 0; k < K; k++)
     for (let a = 0; a < A; a++) {
       const p = k * (A + 1) + a, q = p + A + 1;
       idx.push(p, q, p + 1, q, q + 1, p + 1);
     }
-  let geo = new THREE.BufferGeometry();
+  const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx);
-  geo = geo.toNonIndexed();
   geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
+  return new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
+    vertexColors: true, side: THREE.DoubleSide, normalMap: wallNormals('rock'), shininess: 4, specular: 0x111111,
+  }));
+}
+
+// Weathered boulder: smooth-shaded, no visible facets. Indexed, position+normal.
+export function rockGeometry(radius, seed = 1, detail = 4, rough = 0.5) {
+  let geo = new THREE.IcosahedronGeometry(1, detail);
+  geo.deleteAttribute('uv'); geo.deleteAttribute('normal');
+  geo = mergeVertices(geo, 1e-4);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = fbm(x * 1.5 + z * 0.7 + seed * 3.7 + 20, y * 1.5 - z * 0.9 + 20, 4);
+    const k = radius * (1 + (n - 0.5) * 2 * rough);
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Volumetric shaft of light. Fades where the cone turns edge-on, so it never
+// shows an outline. Vertical gradient: bright at the top, gone at the bottom.
+export function lightBeam({ top = 0.5, bottom = 2, height = 14, color = 0xffffff, opacity = 0.3 }) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { c: { value: new THREE.Color(color) }, opacity: { value: opacity } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: `varying vec3 n, e; varying float h; void main(){ h = uv.y; n = normalMatrix * normal;
+      vec4 m = modelViewMatrix * vec4(position,1.0); e = -m.xyz; gl_Position = projectionMatrix * m; }`,
+    fragmentShader: `uniform vec3 c; uniform float opacity; varying vec3 n, e; varying float h;
+      void main(){ float rim = abs(dot(normalize(n), normalize(e)));
+        float a = pow(rim, 2.2) * smoothstep(0.0, 0.75, h) * smoothstep(1.0, 0.82, h);
+        gl_FragColor = vec4(c * a * opacity, 1.0); }`,
+  });
+  return new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, height, 40, 1, true), mat);
+}
+
+// Glow lying flat on a floor (a sprite would be sliced by the ground).
+export function floorGlow(color, size, opacity) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({
+    map: sharedGlow(), color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+
+// Overhead running rail: I-beam with ties and a thin guide light.
+export function railBeam({ length, color = 0xaeb8c4, light = 0xffd9a0 }) {
+  const parts = [[0.7, 0.09, 6.24], [0.2, 0.4, 6.02], [0.56, 0.09, 5.8]].map(([w, h, y]) =>
+    new THREE.BoxGeometry(w, h, length + 8).translate(0, y, -length / 2));
+  for (let z = 2; z < length; z += 4)
+    parts.push(new THREE.BoxGeometry(0.62, 0.36, 0.1).translate(0, 6.02, -z));
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(mergeGeometries(parts),
+    new THREE.MeshPhongMaterial({ color, emissive: color, emissiveIntensity: 0.16, specular: 0x333333, shininess: 40 })));
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.03, length + 8).translate(0, 5.74, -length / 2),
+    new THREE.MeshBasicMaterial({ color: light })));
+  return g;
+}
+
+const GLSL_NOISE = `
+  float hash(vec2 p){ p = fract(p * vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+  float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }`;
+
+// Open sea between x0..x1. groundAt(x, z) gives the seabed, which turns the
+// water turquoise over shallows and lays moving foam along the shore.
+export function openSea({ x0, x1, near, far, level, fog, fogDensity, groundAt, sunSide = 'left',
+  deep = 0x08213a, shallow = 0x2fa8a0, sky = 0xcc8468, sun = 1 }) {
+  const NX = 90, NZ = Math.min(220, Math.ceil((near - far) / 4)), pos = [], dep = [], idx = [];
+  const anchor = Math.max(x0, Math.min(x1, 0)), span = [x0 - anchor, x1 - anchor];
+  const xs = [];
+  for (let i = 0; i <= NX; i++) {               // finer toward the rail
+    const u = i / NX, a = span[0], b = span[1];
+    const raw = a + (b - a) * u;
+    const m = raw < 0 ? -a : b;
+    xs.push(anchor + (m ? Math.sign(raw) * Math.pow(Math.abs(raw) / m, 1.8) * m : 0));
+  }
+  for (let j = 0; j <= NZ; j++) for (const x of xs) {
+    const z = near + (far - near) * (j / NZ);
+    pos.push(x, level, z); dep.push(level - groundAt(x, z));
+  }
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+    const a = j * (NX + 1) + i, b = a + NX + 1;
+    idx.push(a, a + 1, b, b, a + 1, b + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('depth', new THREE.Float32BufferAttribute(dep, 1));
+  geo.setIndex(idx);
+  const C = (h) => ({ value: new THREE.Color(h) });
+  return new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    uniforms: { t: { value: 0 }, fc: { value: fog.color }, fd: { value: fogDensity }, deep: C(deep), shallow: C(shallow), sky: C(sky), sunny: { value: sun }, sd: { value: sunSide === 'right' ? 1 : -1 } },
+    vertexShader: `attribute float depth; varying vec3 w; varying float dp; void main(){ dp = depth;
+      vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
+    fragmentShader: `uniform float t, fd, sunny, sd; uniform vec3 fc, deep, shallow, sky; varying vec3 w; varying float dp;
+      ${GLSL_NOISE}
+      float wave(vec2 p){ return vn(p*0.16+vec2(t*0.5,t*0.2))*0.6 + vn(p*0.41-vec2(t*0.4,-t*0.5))*0.3 + vn(p*1.1+t)*0.1; }
+      void main(){ vec3 v = w - cameraPosition; float d = length(v); v /= d;
+        vec2 e = vec2(0.6,0.0); float h = wave(w.xz), fl = 1.6 / (1.0 + d * 0.006);
+        vec3 n = normalize(vec3((h-wave(w.xz+e.xy))*fl, 1.0, (h-wave(w.xz+e.yx))*fl));
+        float fres = pow(clamp(1.0 - dot(-v,n), 0.0, 1.0), 4.0);
+        float sh = exp(-max(dp,0.0) * 0.16);
+        vec3 col = mix(deep, shallow, sh) * (0.82 + 0.36*h);
+        col = mix(col, sky, fres * 0.85);
+        float s = max(dot(reflect(v,n), normalize(vec3(500.0*sd,75.0,-300.0))), 0.0);
+        col += vec3(1.0,0.72,0.42) * (pow(s,160.0)*1.3 + pow(s,14.0)*0.12) * sunny;
+        float line = dp + (vn(w.xz*0.35 + t*0.3) - 0.5) * 2.6 + sin(t*0.8 + w.z*0.05) * 0.5;
+        float foam = smoothstep(1.5,0.1,line) * smoothstep(0.42,0.7,vn(w.xz*1.7 - t*0.4) + 0.1);
+        col = mix(col, vec3(0.62,0.66,0.66), foam * 0.7);
+        col = mix(fc, col, exp(-fd*fd*d*d));
+        gl_FragColor = vec4(col,1.0); }`,
+  }));
+}
+
+// True mirror broken up by ripples: rivers and pools. Set .material.uniforms.t.
+export function rippleMirror({ width, length, tint = 0x0a1a28, fog, fogDensity, ripple = 1, strength = 0.9 }) {
+  const m = new Reflector(new THREE.PlaneGeometry(width, length), {
+    clipBias: 0.003, textureWidth: 1024, textureHeight: 1024, multisample: 0,
+    shader: {
+      name: 'RippleMirror',
+      uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null },
+        t: { value: 0 }, fc: { value: null }, fd: { value: 0 }, amp: { value: 1 }, strength: { value: 1 } },
+      vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 w; void main(){
+        vUv = textureMatrix * vec4(position,1.0); w = (modelMatrix * vec4(position,1.0)).xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 color, fc; uniform sampler2D tDiffuse; uniform float t, fd, amp, strength; varying vec4 vUv; varying vec3 w;
+        ${GLSL_NOISE}
+        float wave(vec2 p){ return vn(p*vec2(0.5,0.3)+vec2(t*0.3,t*0.5))*0.6 + vn(p*vec2(1.6,0.9)-vec2(t*0.5,-t*0.4))*0.3 + vn(p*3.4+t*0.8)*0.1; }
+        void main(){ vec3 v = w - cameraPosition; float d = length(v); v /= d;
+          float h = wave(w.xz); vec2 n = vec2(h - wave(w.xz+vec2(0.4,0.0)), h - wave(w.xz+vec2(0.0,0.4)));
+          vec2 uv = vUv.xy / vUv.w + n * amp * vec2(0.10,0.22) / (1.0 + d*0.02);
+          vec3 r = min(texture2D(tDiffuse, clamp(uv,0.002,0.998)).rgb, vec3(3.0));
+          float fres = 0.28 + 0.72 * pow(1.0 - clamp(-v.y,0.0,1.0), 2.5);
+          vec3 col = color * (0.75 + 0.6*h) + r * fres * strength;
+          col = mix(fc, col, exp(-fd*fd*d*d));
+          gl_FragColor = vec4(col,1.0); }`,
+    },
+  });
+  const u = m.material.uniforms;
+  u.color.value = new THREE.Color(tint);
+  u.fc.value = fog.color; u.fd.value = fogDensity; u.amp.value = ripple; u.strength.value = strength;
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+
+// Banded planet surface that wraps cleanly around a sphere.
+export function planetTexture(a, b, seed) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d'), img = g.createImageData(256, 128);
+  const A = new THREE.Color(a), B = new THREE.Color(b), m = new THREE.Color();
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) {
+    const n = fbm(x / 32, y / 32 + seed * 9, 4, 8), band = 0.5 + 0.5 * Math.sin(y * 0.22 + n * 7);
+    m.copy(A).lerp(B, band * 0.8).convertLinearToSRGB();
+    img.data.set([m.r * 255, m.g * 255, m.b * 255, 255], (y * 256 + x) * 4);
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping;
+  return t;
 }
 
 // Neon whose brightness travels: pulses race down the line ahead of the cab.

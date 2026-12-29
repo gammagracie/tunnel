@@ -2,7 +2,7 @@
 // variant: 'coast' (sea + city lights + sun glint) or 'forest' (pines).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { trussPylonGeometry, terrain, rockPortal, fbm, smoothstep, rng } from '../lib/helpers.js';
+import { trussPylonGeometry, terrain, rockPortal, openSea, railBeam, fbm, smoothstep, rng } from '../lib/helpers.js';
 
 export default function openAir({ length = 240, variant = 'coast', seed = 7 } = {}) {
   return {
@@ -28,7 +28,7 @@ export default function openAir({ length = 240, variant = 'coast', seed = 7 } = 
         const ax = Math.abs(x);
         const n = fbm(x * 0.012 + seed, z * 0.012 + seed * 3, 5);
         const hill = smoothstep(18, 420, ax) * n * 150 + (n - 0.5) * 5;
-        const h = -22 + hill;
+        const h = (coast ? -18.6 : -22) + hill;
         return coast && x < 0 ? h * (1 - smoothstep(22, 85, ax)) - 34 * smoothstep(22, 85, ax) : h;
       };
       const low = new THREE.Color(coast ? 0x6d7a44 : 0x4d6a3a), high = new THREE.Color(0x8d7a62);
@@ -45,33 +45,10 @@ export default function openAir({ length = 240, variant = 'coast', seed = 7 } = 
 
       let sea = null;
       if (coast) {
-        // moving water: two crossing wave trains, a sun lane, horizon haze
-        const fog = ctx.scene.fog;
-        sea = new THREE.Mesh(
-          new THREE.PlaneGeometry(1300, length + 700),
-          new THREE.ShaderMaterial({
-            uniforms: { t: { value: 0 }, fc: { value: fog.color }, fd: { value: 0.0035 } },
-            vertexShader: `varying vec3 w; void main(){ vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz;
-              gl_Position = projectionMatrix * viewMatrix * p; }`,
-            fragmentShader: `uniform float t, fd; uniform vec3 fc; varying vec3 w;
-              float hash(vec2 p){ p = fract(p * vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
-              float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
-                return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
-              float wave(vec2 p){ return vn(p*0.16+vec2(t*0.5,t*0.2))*0.6 + vn(p*0.41-vec2(t*0.4,-t*0.5))*0.3 + vn(p*1.1+t)*0.1; }
-              void main(){ vec3 v = w - cameraPosition; float d = length(v); v /= d;
-                vec2 e = vec2(0.6,0.0); float h = wave(w.xz);
-                float flat_ = 1.0 / (1.0 + d * 0.006);
-                vec3 n = normalize(vec3((h-wave(w.xz+e.xy))*1.6*flat_, 1.0, (h-wave(w.xz+e.yx))*1.6*flat_));
-                float fres = pow(1.0 - max(dot(-v,n),0.0), 4.0);
-                vec3 col = mix(vec3(0.03,0.13,0.21), vec3(0.80,0.52,0.42), fres);
-                float s = max(dot(reflect(v,n), normalize(vec3(-500.0,75.0,-300.0))), 0.0);
-                col += vec3(1.0,0.72,0.42) * (pow(s,160.0)*1.3 + pow(s,14.0)*0.12);
-                col = mix(fc, col, exp(-fd*fd*d*d));
-                gl_FragColor = vec4(col,1.0); }`,
-          })
-        );
-        sea.rotation.x = -Math.PI / 2;
-        sea.position.set(-700, SEA, -length / 2);
+        sea = openSea({
+          x0: -1340, x1: 30, near: 340, far: -length - 340, level: SEA, groundAt: heightAt,
+          fog: ctx.scene.fog, fogDensity: 0.0035, shallow: 0x3a8f94, deep: 0x0a2236,
+        });
         g.add(sea);
 
         // harbour lights scattered along the shoreline
@@ -88,42 +65,54 @@ export default function openAir({ length = 240, variant = 'coast', seed = 7 } = 
         })));
       }
 
-      // tiered pines, each its own green, thickening in the forest
+      // pines: drooping boughs with ragged hems, thickening in the forest
       const treeGeos = [], tint = new THREE.Color();
-      const treeCount = coast ? 70 : 260;
+      const treeCount = coast ? 80 : 300;
       for (let i = 0; i < treeCount; i++) {
         const s = 0.8 + r() * 1.7;
         const side = coast ? (r() > 0.2 ? 1 : -1) : (r() > 0.5 ? 1 : -1);
         const x = side * (10 + Math.pow(r(), 1.5) * (side < 0 && coast ? 14 : 130));
         const z = -r() * length;
-        const y = heightAt(x, z) - 0.5, spin = r() * 6;
-        tint.setHSL(0.27 + r() * 0.1, 0.32, 0.13 + r() * 0.1);
-        for (let k = 0; k < 4; k++) {
-          const cone = new THREE.ConeGeometry((2.3 - k * 0.5) * s, 3.4 * s, 7, 1, true);
-          cone.rotateY(spin + k);
-          cone.translate(x, y + (3 + k * 1.9) * s, z);
-          const cn = cone.attributes.position.count, cc = new Float32Array(cn * 3);
-          for (let v = 0; v < cn; v++) {
-            const b = 0.75 + k * 0.16 + (v < cn / 2 ? 0.25 : 0);
-            cc[v * 3] = tint.r * b; cc[v * 3 + 1] = tint.g * b; cc[v * 3 + 2] = tint.b * b;
+        const y = heightAt(x, z) - 0.5;
+        tint.setHSL(0.27 + r() * 0.1, 0.34, 0.11 + r() * 0.08);
+        const trunk = new THREE.CylinderGeometry(0.16 * s, 0.24 * s, 3 * s, 7).toNonIndexed();
+        trunk.translate(x, y + 1.2 * s, z);
+        const tc = new Float32Array(trunk.attributes.position.count * 3);
+        for (let v = 0; v < tc.length; v += 3) tc.set([0.09, 0.055, 0.035], v);
+        trunk.setAttribute('color', new THREE.BufferAttribute(tc, 3));
+        treeGeos.push(trunk);
+        const T = 7;
+        for (let k = 0; k < T; k++) {
+          const cone = new THREE.ConeGeometry((2.5 - k * 0.32) * s, (2.5 - k * 0.1) * s, 18, 2, true);
+          const p = cone.attributes.position, cc = new Float32Array(p.count * 3), spin = r() * 6;
+          for (let v = 0; v < p.count; v++) {
+            const row = Math.floor(v / 19), a = (v % 19 % 18) / 18 * Math.PI * 2;
+            if (row === 2) {                                   // hem: alternate long and short boughs
+              const j = 0.74 + 0.26 * Math.cos(a * 9) + 0.1 * Math.sin(a * 5 + spin);
+              p.setX(v, p.getX(v) * j); p.setZ(v, p.getZ(v) * j);
+              p.setY(v, p.getY(v) - (1 - j) * -0.9 * s);
+            } else if (row === 1) p.setY(v, p.getY(v) - 0.12 * s);
+            const b = (row === 2 ? 1.5 : row === 1 ? 0.85 : 0.6) * (0.8 + k * 0.07);
+            cc.set([tint.r * b, tint.g * b, tint.b * b], v * 3);
           }
           cone.setAttribute('color', new THREE.BufferAttribute(cc, 3));
-          treeGeos.push(cone);
+          cone.rotateY(spin);
+          cone.computeVertexNormals();
+          cone.translate(x, y + (2.7 + k * 1.15) * s, z);
+          treeGeos.push(cone.toNonIndexed());
         }
       }
       g.add(new THREE.Mesh(mergeGeometries(treeGeos),
         new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
 
       // the line leaves and enters the mountain through cliff faces
-      const back = rockPortal({ color: 0x7d6a5a, face: -1, seed }); back.position.z = -1; g.add(back);
-      const front = rockPortal({ color: 0x7d6a5a, face: 1, seed: seed + 5 }); front.position.z = -length + 1; g.add(front);
+      const back = rockPortal({ color: 0x8a7462, moss: 0x5d6a3c, face: -1, seed }); back.position.z = -1; g.add(back);
+      const front = rockPortal({ color: 0x8a7462, moss: 0x5d6a3c, face: 1, seed: seed + 5 }); front.position.z = -length + 1; g.add(front);
 
       // ----- the suspended monorail structure -----
       const steel = new THREE.MeshLambertMaterial({ color: 0xcfd6dd, emissive: 0x3a3f46 });
       // overhead beam, continuous
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.45, length + 8), steel);
-      beam.position.set(0, 6, -length / 2);
-      g.add(beam);
+      g.add(railBeam({ length }));
       // tall open-lattice truss pylons (Tibidabo style) every 30u, their arm
       // reaching over the beam; the open steelwork sweeps right past the cab
       const pylonGeos = [];

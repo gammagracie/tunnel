@@ -4,11 +4,11 @@
 // and fireflies drift everywhere. Misty, humid, alive.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowSprite, sharedGlow, gradientTexture, wallNormals, rng } from '../lib/helpers.js';
+import { glowSprite, sharedGlow, lightBeam, wallNormals, rng } from '../lib/helpers.js';
 
 // Painted frond/leaf-cluster texture on transparent canvas.
 function frondTexture(r, fill) {
-  const w = 256, h = 256;
+  const w = 512, h = 512;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d');
@@ -17,7 +17,7 @@ function frondTexture(r, fill) {
   const shade = (k) => `rgb(${cr * k | 0},${cg * k | 0},${cb * k | 0})`;
   for (let i = 0; i < 11; i++) {                      // fan of long leaves, lit along the rib
     const a = (i - 5) * 0.25 + (r() - 0.5) * 0.12;
-    const len = h * (0.55 + r() * 0.4), wd = 11 + r() * 9, k = 0.9 + r() * 0.8;
+    const len = h * (0.55 + r() * 0.4), wd = 22 + r() * 18, k = 0.9 + r() * 0.8;
     g.save();
     g.rotate(a);
     const grad = g.createLinearGradient(-wd, 0, wd, 0);
@@ -29,15 +29,16 @@ function frondTexture(r, fill) {
     g.quadraticCurveTo(-wd * 1.5, -len * 0.5, 0, -len);
     g.quadraticCurveTo(wd * 1.5, -len * 0.5, 0, 0);
     g.fill();
-    g.strokeStyle = shade(k * 2.1); g.lineWidth = 1.4;
+    g.strokeStyle = shade(k * 2.1); g.lineWidth = 2;
     g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -len * 0.95); g.stroke();
-    g.lineWidth = 0.6;
+    g.lineWidth = 0.8;
     for (let v = 0.15; v < 0.9; v += 0.08) {
-      g.beginPath(); g.moveTo(-wd * 0.6, -len * (v + 0.05)); g.lineTo(0, -len * v); g.lineTo(wd * 0.6, -len * (v + 0.05)); g.stroke();
+      g.beginPath(); g.moveTo(-wd * 1.3 * Math.sin(Math.PI * v) * 0.45, -len * (v + 0.05)); g.lineTo(0, -len * v); g.lineTo(wd * 1.3 * Math.sin(Math.PI * v) * 0.45, -len * (v + 0.05)); g.stroke();
     }
     g.restore();
   }
   const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 8;
   t.colorSpace = THREE.SRGBColorSpace;   // keep the painted greens dark
   return t;
 }
@@ -153,19 +154,9 @@ export default function jungle({ length = 230, seed = 47 } = {}) {
         new THREE.MeshLambertMaterial({ color: 0x1a3320 })));
 
       // god-rays slanting through canopy gaps
-      const rayTex = gradientTexture([
-        [0, 'rgba(220,255,190,0.0)'], [0.25, 'rgba(210,255,180,0.28)'],
-        [0.8, 'rgba(190,240,160,0.06)'], [1, 'rgba(190,240,160,0)'],
-      ]);
       const rays = [];
       for (let z = 18; z < length - 10; z += 26 + r() * 18) {
-        const m = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.5, 1.6 + r() * 1.4, 24, 18, 1, true),
-          new THREE.MeshBasicMaterial({
-            map: rayTex, transparent: true, depthWrite: false,
-            blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-          })
-        );
+        const m = lightBeam({ top: 0.6, bottom: 2 + r() * 1.6, height: 26, color: 0xc8ffb0, opacity: 0.3 });
         m.position.set((r() - 0.5) * 10, 0, -z);
         m.rotation.z = 0.3 + r() * 0.25;
         rays.push({ m, ph: r() * 6 });
@@ -220,7 +211,7 @@ export default function jungle({ length = 230, seed = 47 } = {}) {
           for (const f of flowers)
             f.s.material.opacity = 0.4 + 0.45 * Math.sin(t * f.rate + f.ph);
           for (const ry of rays)
-            ry.m.material.opacity = 0.15 + 0.07 * Math.sin(t * 0.3 + ry.ph);
+            ry.m.material.uniforms.opacity.value = 0.26 + 0.12 * Math.sin(t * 0.3 + ry.ph);
           const a = fgeo.attributes.position.array;
           for (let i = 0; i < FN; i++) {
             const ph = fph[i * 2] + t * fph[i * 2 + 1];

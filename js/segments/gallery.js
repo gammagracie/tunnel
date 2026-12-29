@@ -35,8 +35,7 @@ function plaqueTexture(title, artist) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d');
-  g.fillStyle = '#17141f';
-  g.fillRect(0, 0, w, h);
+  g.shadowColor = '#000'; g.shadowBlur = 6;
   g.fillStyle = 'rgba(235,225,205,0.9)';
   g.font = 'italic 22px Georgia';
   g.textAlign = 'center';
@@ -137,13 +136,10 @@ export default function gallery({ length = 0, seed = 203 } = {}) {
         g.add(plaque);
 
         // picture lamp: warm glow above the frame + light pool on the canvas
-        const lamp = glowSprite(0xffe2b0, 1.8, 0.85);
-        lamp.position.set(side * 5.4, 2.6 + H / 2 + 1.0, z);
+        const lamp = glowSprite(0xffe2b0, 1.3, 0.8);
+        lamp.position.set(side * 4.1, 5, z);
         lamps.push({ lamp, ph: r() * 6 });
         g.add(lamp);
-        const pool = glowSprite(0xffe8c8, 6.4, 0.3);
-        pool.position.set(side * 5.9, 2.6, z);
-        g.add(pool);
       });
 
       // a bench silhouette mid-gallery and drifting dust in the lamplight

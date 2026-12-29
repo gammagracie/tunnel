@@ -5,7 +5,7 @@
 // colored light onto the floor. Heavy chant.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { tunnelShell, tunnelRibs, portalRing, glowSprite, gradientTexture, wallNormals, rng } from '../lib/helpers.js';
+import { tunnelShell, tunnelRibs, portalRing, glowSprite, lightBeam, floorGlow, wallNormals, rng } from '../lib/helpers.js';
 
 // A stained-glass panel: cells of kindred hues in a dark stone tracery.
 function stainedTexture(hues, r) {
@@ -103,8 +103,8 @@ export default function sagrada({ length = 240, seed = 311 } = {}) {
           colGeos.push(trunk);
           for (let b = 0; b < 4; b++) {
             const az = (b / 4) * Math.PI * 2 + 0.4;
-            const br = new THREE.CylinderGeometry(0.16, 0.3, 5.4, 5);
-            br.translate(0, 2.7, 0);
+            const br = new THREE.CylinderGeometry(0.13, 0.34, 6.6, 14);
+            br.translate(0, 3.1, 0);
             br.rotateX(Math.sin(az) * 0.55);
             br.rotateZ(Math.cos(az) * 0.55);
             br.translate(x, 7.1, -z);
@@ -119,8 +119,6 @@ export default function sagrada({ length = 240, seed = 311 } = {}) {
       const COOL = [195, 165, 210, 145];       // blues, teals, greens
       const WARM = [8, 28, 45, 352];           // reds, oranges, golds
       const pools = [];
-      const beamGeo = new THREE.CylinderGeometry(1.5, 2.3, 12.5, 20, 1, true);
-      const beamTex = gradientTexture([[0, 'rgba(255,255,255,0.6)'], [0.5, 'rgba(255,255,255,0.22)'], [1, 'rgba(255,255,255,0)']]);
       for (let z = 22; z < length - 14; z += 17) {
         for (let side = -1; side <= 1; side += 2) {
           const hues = side < 0 ? COOL : WARM;
@@ -132,18 +130,15 @@ export default function sagrada({ length = 240, seed = 311 } = {}) {
           g.add(win);
 
           // the window's colour falling across the nave as a visible beam
-          const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({
-            map: beamTex, color: new THREE.Color(`hsl(${hues[1]},85%,60%)`), transparent: true,
-            blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, opacity: 0.2,
-          }));
+          const beam = lightBeam({ top: 1.5, bottom: 2.4, height: 12.5, color: new THREE.Color(`hsl(${hues[1]},85%,60%)`), opacity: 0.42 });
           beam.position.set(side * 6.4, 2.6, win.position.z);
           beam.rotation.z = -side * 0.82;
           g.add(beam);
 
           // colored light pooled on the floor beneath
           const mid = hues[1];
-          const pool = glowSprite(new THREE.Color(`hsl(${mid},80%,60%)`).getHex(), 5.5, 0.22);
-          pool.position.set(side * 7.4, -1.4, -z - (side < 0 ? 0 : 8));
+          const pool = floorGlow(new THREE.Color(`hsl(${mid},80%,60%)`), 9, 0.4);
+          pool.position.set(side * 7.4, -1.94, -z - (side < 0 ? 0 : 8));
           pools.push({ pool, ph: r() * 6 });
           g.add(pool);
         }
@@ -153,16 +148,17 @@ export default function sagrada({ length = 240, seed = 311 } = {}) {
       const starGeos = [];
       for (let z = 8; z < length - 6; z += 8)
         for (const x of [-4.2, 0, 4.2]) {
-          const st = new THREE.CylinderGeometry(0.35, 1.7, 1.1, 16, 1, true), p = st.attributes.position;
+          const st = new THREE.CylinderGeometry(0.3, 1.75, 0.9, 96, 6, true), p = st.attributes.position;
           for (let i = 0; i < p.count; i++) {
-            const a = Math.atan2(p.getZ(i), p.getX(i)), k = p.getY(i) < 0 ? 0.72 + 0.28 * Math.cos(a * 8) : 1;
+            const a = Math.atan2(p.getZ(i), p.getX(i)), low = 0.5 - p.getY(i) / 0.9, k = 1 + low * low * (0.16 * Math.cos(a * 8) - 0.1);
             p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k);
           }
+          st.computeVertexNormals();
           st.translate(x, 11.2 - Math.abs(x) * 0.22, -z);
           starGeos.push(st);
         }
       const vault = new THREE.Mesh(mergeGeometries(starGeos), new THREE.MeshPhongMaterial({
-        color: 0xffd98a, emissive: 0xc88a30, emissiveIntensity: 0.55, side: THREE.DoubleSide, flatShading: true }));
+        color: 0xffd98a, emissive: 0xc88a30, emissiveIntensity: 0.55, side: THREE.DoubleSide, shininess: 60 }));
       g.add(vault);
 
       // warm candle glows down the nave + drifting incense motes
@@ -190,7 +186,7 @@ export default function sagrada({ length = 240, seed = 311 } = {}) {
         group: g,
         update(t, dt) {
           for (const p of pools)
-            p.pool.material.opacity = 0.18 + 0.07 * Math.sin(t * 0.7 + p.ph);
+            p.pool.material.opacity = 0.4 + 0.12 * Math.sin(t * 0.7 + p.ph);
           const a = mgeo.attributes.position.array;
           for (let i = 0; i < MN; i++) {
             a[i * 3 + 1] -= dt * 0.1;

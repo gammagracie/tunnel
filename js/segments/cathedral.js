@@ -1,7 +1,16 @@
 // Light cathedral — tall golden arches, shafts of heavenly light falling
 // through haze, motes drifting. The brightest, most chant-heavy room.
 import * as THREE from 'three';
-import { tunnelShell, tunnelRibs, wallNormals, portalRing, glowSprite, gradientTexture, rng } from '../lib/helpers.js';
+import { tunnelShell, tunnelRibs, wallNormals, portalRing, glowSprite, lightBeam, rng } from '../lib/helpers.js';
+
+// a round arch standing on straight legs that meet the floor
+function archTube(radius, thick) {
+  const V = (x, y) => new THREE.Vector3(x, y, 0);
+  const pts = [V(radius, -4.2), V(radius, -1.3)];
+  for (let i = 0; i <= 32; i++) pts.push(V(Math.cos(i / 32 * Math.PI) * radius, -0.5 + Math.sin(i / 32 * Math.PI) * radius));
+  pts.push(V(-radius, -1.3), V(-radius, -4.2));
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 90, thick, 10);
+}
 
 export default function cathedral({ length = 240, seed = 67 } = {}) {
   return {
@@ -39,48 +48,34 @@ export default function cathedral({ length = 240, seed = 67 } = {}) {
       });
       const arches = [];
       for (let z = 8; z < length - 4; z += 14) {
-        const arch = new THREE.Mesh(
-          new THREE.TorusGeometry(7.2, 0.16, 10, 48, Math.PI), archMat.clone());
-        arch.position.set(0, -0.5, -z);
+        const arch = new THREE.Mesh(archTube(7.2, 0.16), archMat.clone());
+        arch.position.z = -z;
         arches.push({ m: arch, ph: z * 0.11 });
         g.add(arch);
         // inner halo arch
-        const halo = new THREE.Mesh(
-          new THREE.TorusGeometry(6.4, 0.05, 8, 40, Math.PI), archMat.clone());
+        const halo = new THREE.Mesh(archTube(6.4, 0.05), archMat.clone());
         halo.material.opacity = 0.4;
-        halo.position.set(0, -0.5, -z);
+        halo.position.z = -z;
         g.add(halo);
       }
 
-      // god-ray shafts: tall additive gradient planes slanting down
-      const shaftTex = gradientTexture([
-        [0, 'rgba(255,240,200,0.55)'],
-        [0.6, 'rgba(255,220,160,0.18)'],
-        [1, 'rgba(255,220,160,0)'],
-      ]);
+      // god-ray shafts falling from the crown of the vault
       const shafts = [];
       for (let z = 18; z < length - 12; z += 22) {
         const w = 2.2 + r() * 2.4;
-        const m = new THREE.Mesh(
-          new THREE.CylinderGeometry(w * 0.22, w * 0.8, 15, 20, 1, true),
-          new THREE.MeshBasicMaterial({
-            map: shaftTex, transparent: true, opacity: 0.4,
-            blending: THREE.AdditiveBlending, depthWrite: false,
-            side: THREE.DoubleSide,
-          })
-        );
+        const m = lightBeam({ top: w * 0.22, bottom: w * 0.85, height: 15, color: 0xffe2a8, opacity: 0.13 });
         m.position.set((r() - 0.5) * 7, 4.5, -z);
         m.rotation.z = (r() - 0.5) * 0.5;
         shafts.push({ m, ph: r() * 6 });
         g.add(m);
         // source bloom at the top of each shaft
-        const src = glowSprite(0xfff3d0, 5, 0.9);
-        src.position.set(m.position.x, 11, -z);
+        const src = glowSprite(0xfff3d0, 2.6, 0.8);
+        src.position.set(m.position.x, 9.6, -z);
         g.add(src);
       }
 
       // central high altar of light at the midpoint
-      const altar = glowSprite(0xfff7e0, 18, 0.95);
+      const altar = glowSprite(0xfff7e0, 9, 0.9);
       altar.position.set(0, 7, -length / 2);
       g.add(altar);
 
@@ -106,7 +101,7 @@ export default function cathedral({ length = 240, seed = 67 } = {}) {
         group: g,
         update(t, dt) {
           for (const a of arches) a.m.material.opacity = 0.6 + 0.3 * Math.sin(t * 0.4 + a.ph);
-          for (const s of shafts) s.m.material.opacity = 0.26 + 0.14 * Math.sin(t * 0.3 + s.ph);
+          for (const s of shafts) s.m.material.uniforms.opacity.value = 0.13 + 0.05 * Math.sin(t * 0.3 + s.ph);
           altar.material.opacity = 0.8 + 0.15 * Math.sin(t * 0.25);
           const arr = pgeo.attributes.position.array;
           for (let i = 0; i < n; i++) {

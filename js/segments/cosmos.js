@@ -3,7 +3,7 @@
 // hang overhead, lit by a single headlamp glow far down the line.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { tunnelShell, portalRing, glowSprite, fbm, rng } from '../lib/helpers.js';
+import { tunnelShell, portalRing, glowSprite, planetTexture, rng } from '../lib/helpers.js';
 
 // Painted nebula projection: colored cloud blobs + pixel-block "data" specks.
 function nebulaTexture(seedR, palette) {
@@ -48,20 +48,6 @@ function wrapGeometry(W, R, side) {
     c.fill(Math.min(1, 5 * Math.min(uv.getX(i), 1 - uv.getX(i)), 5 * Math.min(uv.getY(i), 1 - uv.getY(i))), i * 3, i * 3 + 3);
   geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
   return geo;
-}
-
-function planetTexture(a, b, seed) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
-  const g = c.getContext('2d'), img = g.createImageData(256, 128);
-  const A = new THREE.Color(a), B = new THREE.Color(b), m = new THREE.Color();
-  for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) {
-    const n = fbm(x / 32 + seed * 9, y / 16, 4, 8), band = 0.5 + 0.5 * Math.sin(y * 0.22 + n * 7);
-    m.copy(A).lerp(B, band * 0.8).convertLinearToSRGB();
-    img.data.set([m.r * 255, m.g * 255, m.b * 255, 255], (y * 256 + x) * 4);
-  }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping;
-  return t;
 }
 
 export default function cosmos({ length = 230, seed = 83 } = {}) {

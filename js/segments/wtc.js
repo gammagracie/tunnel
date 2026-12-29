@@ -6,7 +6,7 @@
 // Uses the engine's per-segment `elevation(camZ)` hook.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { neonBars, tunnelRibs, glowSprite, sharedGlow, rng } from '../lib/helpers.js';
+import { neonBars, railBeam, tunnelRibs, glowSprite, sharedGlow, rng } from '../lib/helpers.js';
 
 const RISE = 58;            // roof height
 const UP_END = 110;         // ascent finishes here
@@ -111,11 +111,8 @@ export default function wtc({ length = 300, seed = 452 } = {}) {
         deck.add(rail);
       }
       // overhead rail beam continuing across the roof
-      const beam = new THREE.Mesh(
-        new THREE.BoxGeometry(0.6, 0.45, deckLen + 26),
-        new THREE.MeshLambertMaterial({ color: 0x3a4152, emissive: 0x11141c })
-      );
-      beam.position.set(0, 6, deckZ0 - deckLen / 2);
+      const beam = railBeam({ length: deckLen + 18, color: 0x5a667c, light: 0x9fc8ff });
+      beam.position.z = deckZ0 + 13;
       deck.add(beam);
       // the spire, glowing above the far end of the deck
       const spire = new THREE.Mesh(

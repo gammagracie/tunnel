@@ -5,31 +5,31 @@
 // Images: assets/mars/ (NASA/JPL-Caltech, public domain — see captions).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { glowSprite, sharedGlow, rng, terrain, rockPortal, fbm, smoothstep, loadPhoto } from '../lib/helpers.js';
+import { glowSprite, sharedGlow, rng, terrain, rockPortal, rockGeometry, railBeam, fbm, smoothstep, loadPhoto } from '../lib/helpers.js';
 
-// The exhibition. aspect = width/height of the source file.
+// The exhibition. `size` is the source file; `crop` [x0, y0, x1, y1] frames the
+// complete part of each picture, clear of the stepped gaps NASA's stitching leaves.
 const PHOTOS = [
-  { src: 'assets/mars/PIA26727.jpg', aspect: 952 / 1280,
+  { src: 'assets/mars/PIA26727.jpg', size: [952, 1280], crop: [0, 0, 1, 0.92],
     title: 'Martian Sulfur Crystals', note: 'Curiosity · 2026 · NASA/JPL-Caltech' },
-  { src: 'assets/mars/PIA26680.jpg', aspect: 1920 / 1080,
+  { src: 'assets/mars/PIA26680.jpg', size: [1920, 1080], crop: [0, 0, 1, 1],
     title: 'Postcard from Mount Sharp', note: 'Curiosity · boxwork region · NASA/JPL-Caltech' },
-  { src: 'assets/mars/PIA26559.jpg', aspect: 1920 / 507,
+  { src: 'assets/mars/PIA26559.jpg', size: [1920, 507], crop: [0.125, 0.235, 0.66, 0.79],
     title: 'Boxwork Patterns in 360°', note: 'Curiosity · Gale Crater · NASA/JPL-Caltech' },
-  { src: 'assets/mars/PIA26695.jpg', aspect: 1280 / 1141,
+  { src: 'assets/mars/PIA26695.jpg', size: [1280, 1141], crop: [0, 0.3, 0.68, 1],
     title: "'Nevado Sajama' at Night", note: 'Curiosity, lit by rover lamp · NASA/JPL-Caltech' },
-  { src: 'assets/mars/PIA26644.jpg', aspect: 1920 / 469,
+  { src: 'assets/mars/PIA26644.jpg', size: [1920, 469], crop: [0.24, 0, 0.685, 0.85],
     title: "Perseverance at 'Falbreen'", note: 'Jezero Crater rim · NASA/JPL-Caltech' },
-  { src: 'assets/mars/PIA26671.jpg', aspect: 1920 / 192,
+  { src: 'assets/mars/PIA26671.jpg', size: [1920, 192], crop: [0.02, 0.11, 0.62, 0.89],
     title: 'Ancient River Channel', note: "Curiosity views Gale's rim · NASA/JPL-Caltech" },
-];
+].map((p) => ({ ...p, aspect: (p.size[0] * (p.crop[2] - p.crop[0])) / (p.size[1] * (p.crop[3] - p.crop[1])) }));
 
 function plaqueTexture(title, note) {
   const w = 512, h = 72;
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d');
-  g.fillStyle = '#241410';
-  g.fillRect(0, 0, w, h);
+  g.shadowColor = 'rgba(20,6,2,0.95)'; g.shadowBlur = 9;
   g.textAlign = 'center';
   g.fillStyle = 'rgba(255,224,196,0.92)';
   g.font = 'italic 26px Georgia';
@@ -42,16 +42,14 @@ function plaqueTexture(title, note) {
   return t;
 }
 
-// Feather a photo into the haze: soft borders, and the pure-black gaps in
-// NASA's stitched mosaics drop out instead of showing as dark blocks.
+// Feather a photo into the haze instead of ending on a hard border.
 function dissolveEdges(mat) {
   mat.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec2 vEdge;\nvoid main() {\n vEdge = uv;');
     s.fragmentShader = s.fragmentShader.replace('void main() {', 'varying vec2 vEdge;\nvoid main() {')
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec2 ed = min(vEdge, 1.0 - vEdge);
-        diffuseColor.a *= smoothstep(0.0, 0.07, ed.x) * smoothstep(0.0, 0.12, ed.y)
-          * smoothstep(0.004, 0.03, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));`);
+        diffuseColor.a *= smoothstep(0.0, 0.07, ed.x) * smoothstep(0.0, 0.12, ed.y);`);
   };
 }
 
@@ -87,7 +85,7 @@ export default function mars({ length = 250, seed = 571 } = {}) {
           c.copy(dust).lerp(h > -17 ? (band > 0.5 ? pale : rust) : rust, h > -17 ? 0.55 : n * 0.6);
         },
       }));
-      const cliff = rockPortal({ color: 0x9a4f30, face: 1, seed: 3 });
+      const cliff = rockPortal({ color: 0xa8583a, face: 1, seed: 3 });
       cliff.position.z = -length + 1;
       g.add(cliff);
 
@@ -95,7 +93,8 @@ export default function mars({ length = 250, seed = 571 } = {}) {
       const rockGeos = [];
       for (let i = 0; i < 80; i++) {
         const s = 0.5 + r() * 2.4;
-        const rock = new THREE.DodecahedronGeometry(s, 0);
+        const rock = rockGeometry(s, i, 2, 0.45);
+        rock.scale(1, 0.75, 1);
         const side = r() > 0.5 ? 1 : -1;
         rock.rotateY(r() * Math.PI);
         rock.rotateX(r() * 0.6);
@@ -108,10 +107,7 @@ export default function mars({ length = 250, seed = 571 } = {}) {
         new THREE.MeshLambertMaterial({ color: 0x6e3a24 })));
 
       // the suspended beam continues (same steel as openair, dust-tinted)
-      const steel = new THREE.MeshLambertMaterial({ color: 0xc9a98a, emissive: 0x46342a });
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.45, length + 8), steel);
-      beam.position.set(0, 6, -length / 2);
-      g.add(beam);
+      g.add(railBeam({ length, color: 0xc9a98a }));
 
       // ---- the NASA photo steles
       const lamps = [];
@@ -141,15 +137,16 @@ export default function mars({ length = 250, seed = 571 } = {}) {
         g.add(pano);
         loadPhoto(ph.src, (tex) => {
           tex.wrapS = THREE.RepeatWrapping;
-          tex.repeat.x = -1;                 // seen from inside, so un-mirror
-          tex.offset.x = 1;
+          const [x0, y0, x1, y1] = ph.crop;
+          tex.repeat.set(x0 - x1, y1 - y0);  // seen from inside, so un-mirror
+          tex.offset.set(x1, 1 - y1);
           mat.map = tex;
           mat.color.set(0xffffff);
           mat.needsUpdate = true;
         });
 
         const plaque = new THREE.Mesh(
-          new THREE.PlaneGeometry(2.6, 0.38),
+          new THREE.PlaneGeometry(4.2, 0.6),
           new THREE.MeshBasicMaterial({ map: plaqueTexture(ph.title, ph.note), transparent: true })
         );
         plaque.position.set(side * 5.5, 3 - HH / 2 - 0.4, z);
